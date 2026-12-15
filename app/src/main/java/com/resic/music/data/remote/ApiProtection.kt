@@ -635,7 +635,7 @@ private class ProviderGuard(
         allow404AsNull: Boolean = false,
         block: suspend () -> HttpCallResult<T>
     ): T? {
-        val runner: suspend () -> T? = {
+        val runner: suspend () -> T? = runner@{
             if (!isOnline()) {
                 throw ApiProtectionException(
                     provider = provider,
