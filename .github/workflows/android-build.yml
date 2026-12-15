@@ -123,5 +123,5 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "ReSic v1.0.${GITHUB_RUN_NUMBER}" \
             --generate-notes \
-            artifacts/debug/app-debug.apk \
+            artifacts/debug/app-debug.apk#ReSic-debug.apk \
             artifacts/release/*.apk
