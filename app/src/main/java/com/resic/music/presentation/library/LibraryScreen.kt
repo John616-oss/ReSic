@@ -595,7 +595,7 @@ fun LibraryScreen(
                     }
                 }
             } else {
-                items(groupedByArtist, key = { it.first }) { (artist, tracks) ->
+                items(groupedByArtist, key = { it.key }) { (artist, tracks) ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -695,7 +695,7 @@ fun LibraryScreen(
                     }
                 }
             } else {
-                items(groupedByGenre, key = { it.first }) { (genre, tracks) ->
+                items(groupedByGenre, key = { it.key }) { (genre, tracks) ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
