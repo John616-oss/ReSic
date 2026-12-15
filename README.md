@@ -1,7 +1,7 @@
 <div align="center">
 
   <p align="center">
-  <img src="src/assets/images/resic-github-banner.png"
+  <img src="src/assets/images/ReSic-Banner.png"
        alt="ReSic Music Player"
        width="100%">
 </p>
