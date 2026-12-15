@@ -1,6 +1,8 @@
 <div align="center">
 
-  <img src="assets/resic-github-banner-animated.gif" alt="ReSic Music Player" width="100%">
+  <img src="src/assets/images/resic-github-banner-animated.gif"
+     alt="ReSic Music Player"
+     width="100%">
 
   <h1>ReSic — Music Player</h1>
   <p><strong>Your Music. Your Atmosphere. Your Experience.</strong></p>
