@@ -61,6 +61,9 @@ import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
 import com.resic.music.data.local.datastore.CachedOnlineRecommendations
 import com.resic.music.data.local.datastore.SettingsDataStore
+import com.resic.music.data.remote.ApiProtectionManager
+import com.resic.music.data.remote.ApiProtectionUtils
+import com.resic.music.data.remote.ApiProvider
 import com.resic.music.domain.model.OnlineVideoItem
 import com.resic.music.domain.model.Playlist
 import com.resic.music.domain.model.Song
@@ -71,7 +74,6 @@ import com.resic.music.presentation.components.ReSicAccentPillButton
 import com.resic.music.presentation.components.ReSicGlassPillButton
 import com.resic.music.presentation.components.ReSicLogoHeader
 import com.resic.music.presentation.components.ReSicPlaylistDetailDialog
-import com.resic.music.presentation.search.YouTubeMusicPlayerSheet
 import com.resic.music.presentation.theme.MonoTextStyle
 import com.resic.music.presentation.theme.ReSicThemeTokens
 import com.resic.music.presentation.theme.adaptiveGlassCard
@@ -111,6 +113,7 @@ private data class RecommendationsState(
 class HomeViewModel @Inject constructor(
     private val musicRepository: MusicRepository,
     private val discoveryRepository: DiscoveryRepository,
+    private val protectionManager: ApiProtectionManager,
     private val settingsDataStore: SettingsDataStore,
     private val playbackController: PlaybackController
 ) : ViewModel() {
@@ -219,6 +222,17 @@ class HomeViewModel @Inject constructor(
                 return@launch
             }
 
+            val cooldownMs = protectionManager.coordinator.getCooldownRemainingMs(ApiProvider.YOUTUBE_MUSIC)
+            if (cooldownMs > 0L) {
+                val msg = ApiProtectionUtils.formatFriendlyCooldownMessage(ApiProvider.YOUTUBE_MUSIC, cooldownMs)
+                val existing = recState.value.items
+                recState.value = recState.value.copy(
+                    isLoading = false,
+                    notice = if (existing.isNotEmpty()) "$msg Showing cached picks." else msg
+                )
+                return@launch
+            }
+
             recState.value = recState.value.copy(isLoading = true, notice = null, label = label)
             val excludeIds = recent
                 .filter { it.contentUri.startsWith("youtube://") }
@@ -264,20 +278,23 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun playLocalSong(song: Song, queue: List<Song>) {
-        val localQueue = queue.filter { !it.contentUri.startsWith("youtube://") }
-        val idx = localQueue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
-        if (localQueue.isNotEmpty()) {
-            playbackController.playQueue(localQueue, idx)
-        }
+    fun playSong(song: Song, queue: List<Song>) {
+        val rawIdx = queue.indexOfFirst { it.id == song.id }
+        val targetQueue = if (rawIdx >= 0) queue else listOf(song) + queue
+        val idx = if (rawIdx >= 0) rawIdx else 0
+        playbackController.playQueue(targetQueue, idx)
         viewModelScope.launch {
             musicRepository.recordPlayback(song.id, song.durationMs)
         }
     }
 
-    fun recordYouTubePlay(video: OnlineVideoItem) {
+    fun playOnlineQueue(videos: List<OnlineVideoItem>, startIndex: Int = 0) {
+        if (videos.isEmpty()) return
+        val safeIdx = startIndex.coerceIn(0, videos.lastIndex)
+        val songQueue = videos.map { it.toSong() }
+        playbackController.playQueue(songQueue, safeIdx)
         viewModelScope.launch {
-            musicRepository.recordYouTubePlayback(video)
+            musicRepository.recordYouTubePlayback(videos[safeIdx])
         }
     }
 }
@@ -305,8 +322,6 @@ fun HomeScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val accent = ReSicThemeTokens.accent
-    var activeOnlineQueue by remember { mutableStateOf<List<OnlineVideoItem>>(emptyList()) }
-    var activeOnlineIndex by remember { mutableStateOf<Int?>(null) }
     var carouselIdx by remember { mutableIntStateOf(0) }
     var inspectedPlaylist by remember { mutableStateOf<Playlist?>(null) }
 
@@ -387,12 +402,8 @@ fun HomeScreen(
                                 .clip(RoundedCornerShape(24.dp))
                                 .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(24.dp))
                                 .clickable {
-                                    if (onlineFeatured != null) {
-                                        activeOnlineQueue = listOf(onlineFeatured)
-                                        activeOnlineIndex = 0
-                                    } else {
-                                        viewModel.playLocalSong(activeFeatured, state.allSongs)
-                                    }
+                                    val queue = if (state.recentlyPlayed.isNotEmpty()) state.recentlyPlayed else state.allSongs
+                                    viewModel.playSong(activeFeatured, queue)
                                 }
                         ) {
                             if (onlineFeatured != null && !activeFeatured.artworkUri.isNullOrBlank()) {
@@ -510,12 +521,8 @@ fun HomeScreen(
                                     text = "Continue Listening",
                                     icon = Icons.Rounded.PlayArrow,
                                     onClick = {
-                                        if (onlineFeatured != null) {
-                                            activeOnlineQueue = listOf(onlineFeatured)
-                                            activeOnlineIndex = 0
-                                        } else {
-                                            viewModel.playLocalSong(activeFeatured, state.allSongs)
-                                        }
+                                        val queue = if (state.recentlyPlayed.isNotEmpty()) state.recentlyPlayed else state.allSongs
+                                        viewModel.playSong(activeFeatured, queue)
                                     }
                                 )
                             }
@@ -530,8 +537,7 @@ fun HomeScreen(
                                 .clip(RoundedCornerShape(24.dp))
                                 .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(24.dp))
                                 .clickable {
-                                    activeOnlineQueue = state.recommendedOnline
-                                    activeOnlineIndex = 0
+                                    viewModel.playOnlineQueue(state.recommendedOnline, 0)
                                 }
                         ) {
                             AsyncImage(
@@ -584,8 +590,7 @@ fun HomeScreen(
                                     text = "Play Online Pick",
                                     icon = Icons.Rounded.PlayArrow,
                                     onClick = {
-                                        activeOnlineQueue = state.recommendedOnline
-                                        activeOnlineIndex = 0
+                                        viewModel.playOnlineQueue(state.recommendedOnline, 0)
                                     }
                                 )
                             }
@@ -717,12 +722,7 @@ fun HomeScreen(
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.weight(1f),
                                     onClick = {
-                                        if (onlineContinue != null) {
-                                            activeOnlineQueue = listOf(onlineContinue)
-                                            activeOnlineIndex = 0
-                                        } else {
-                                            viewModel.playLocalSong(continueSong, state.recentlyPlayed)
-                                        }
+                                        viewModel.playSong(continueSong, state.recentlyPlayed)
                                     }
                                 )
                                 ReSicGlassPillButton(
@@ -793,8 +793,7 @@ fun HomeScreen(
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.weight(1f),
                                     onClick = {
-                                        activeOnlineQueue = state.recommendedOnline
-                                        activeOnlineIndex = 0
+                                        viewModel.playOnlineQueue(state.recommendedOnline, 0)
                                     }
                                 )
                                 ReSicGlassPillButton(
@@ -903,14 +902,7 @@ fun HomeScreen(
                                 .width(148.dp)
                                 .adaptiveGlassCard(shape = RoundedCornerShape(18.dp))
                                 .clickable {
-                                    if (onlineItem != null) {
-                                        val ytList = state.recentlyPlayed.mapNotNull { it.toOnlineVideoItemOrNull() }
-                                        val idx = ytList.indexOfFirst { it.videoId == onlineItem.videoId }.coerceAtLeast(0)
-                                        activeOnlineQueue = ytList
-                                        activeOnlineIndex = idx
-                                    } else {
-                                        viewModel.playLocalSong(song, state.recentlyPlayed)
-                                    }
+                                    viewModel.playSong(song, state.recentlyPlayed)
                                 }
                                 .padding(10.dp)
                         ) {
@@ -1079,8 +1071,7 @@ fun HomeScreen(
                         .fillMaxWidth()
                         .adaptiveGlassCard(shape = RoundedCornerShape(16.dp))
                         .clickable {
-                            activeOnlineQueue = state.recommendedOnline
-                            activeOnlineIndex = idx
+                            viewModel.playOnlineQueue(state.recommendedOnline, idx)
                         }
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1138,7 +1129,7 @@ fun HomeScreen(
                             modifier = Modifier
                                 .width(128.dp)
                                 .adaptiveGlassCard(shape = RoundedCornerShape(18.dp))
-                                .clickable { viewModel.playLocalSong(leadSong, tracks) }
+                                .clickable { viewModel.playSong(leadSong, tracks) }
                                 .padding(14.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
@@ -1182,7 +1173,7 @@ fun HomeScreen(
                             modifier = Modifier
                                 .width(148.dp)
                                 .adaptiveGlassCard(shape = RoundedCornerShape(18.dp))
-                                .clickable { viewModel.playLocalSong(leadSong, tracks) }
+                                .clickable { viewModel.playSong(leadSong, tracks) }
                                 .padding(10.dp)
                         ) {
                             ArtworkImage(
@@ -1309,23 +1300,12 @@ fun HomeScreen(
             songs = plSongs,
             onClose = { inspectedPlaylist = null },
             onPlaySong = { song, queue ->
-                viewModel.playLocalSong(song, queue)
+                viewModel.playSong(song, queue)
                 inspectedPlaylist = null
             },
             onRemoveSong = { songId ->
                 viewModel.removeSongFromPlaylist(playlist.id, songId)
             }
-        )
-    }
-
-    val openIdx = activeOnlineIndex
-    if (openIdx != null && openIdx in activeOnlineQueue.indices) {
-        YouTubeMusicPlayerSheet(
-            queue = activeOnlineQueue,
-            currentIndex = openIdx,
-            onIndexChange = { activeOnlineIndex = it },
-            onTrackStarted = { viewModel.recordYouTubePlay(it) },
-            onDismiss = { activeOnlineIndex = null }
         )
     }
 }

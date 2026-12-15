@@ -1,15 +1,5 @@
 package com.resic.music.presentation.search
 
-import android.annotation.SuppressLint
-import android.content.Intent
-import android.net.Uri
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,7 +11,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,26 +26,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,21 +43,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
+import com.resic.music.data.remote.ApiProtectionManager
+import com.resic.music.data.remote.ApiProtectionUtils
+import com.resic.music.data.remote.ApiProvider
 import com.resic.music.domain.model.OnlineVideoItem
 import com.resic.music.domain.model.Playlist
 import com.resic.music.domain.model.Song
@@ -96,12 +75,15 @@ import com.resic.music.service.PlaybackController
 import com.resic.music.utils.TimeFormatter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -132,7 +114,18 @@ data class SearchUiState(
     val matchingPlaylists: List<Playlist> = emptyList(),
     val searchHistory: List<String> = emptyList(),
     val onlineResults: List<OnlineVideoItem> = emptyList(),
+    val nextPageToken: String? = null,
+    val isLoadingMore: Boolean = false,
+    val activeSongUri: String? = null,
     val isLoading: Boolean = false,
+    val error: String? = null
+)
+
+private data class OnlineSearchState(
+    val items: List<OnlineVideoItem> = emptyList(),
+    val nextPageToken: String? = null,
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
     val error: String? = null
 )
 
@@ -140,14 +133,19 @@ data class SearchUiState(
 class SearchViewModel @Inject constructor(
     private val musicRepository: MusicRepository,
     private val searchOnlineMusic: SearchOnlineMusicUseCase,
+    private val protectionManager: ApiProtectionManager,
     private val playbackController: PlaybackController
 ) : ViewModel() {
 
     private val queryFlow = MutableStateFlow("")
     private val filterFlow = MutableStateFlow(SearchFilterOption.ALL)
-    private val onlineFlow = MutableStateFlow<Triple<List<OnlineVideoItem>, Boolean, String?>>(
-        Triple(emptyList(), false, null)
-    )
+    private val onlineFlow = MutableStateFlow(OnlineSearchState())
+
+    private var debounceJob: Job? = null
+    private var activeSearchJob: Job? = null
+    private var lastCompletedNormalizedKey: String? = null
+    private var lastSearchQuery: String = ""
+    private val loadedPageTokens = mutableSetOf<String>()
 
     private val localInputs = combine(
         queryFlow,
@@ -158,15 +156,24 @@ class SearchViewModel @Inject constructor(
     private val libraryInputs = combine(
         musicRepository.observePlaylists(),
         musicRepository.observeSearchHistory(),
-        onlineFlow
-    ) { playlists, history, online -> Triple(playlists, history, online) }
+        onlineFlow,
+        playbackController.state.map { it.currentSong?.contentUri }
+    ) { playlists, history, online, activeUri ->
+        LibraryInputs(playlists, history, online, activeUri)
+    }
+
+    private data class LibraryInputs(
+        val playlists: List<Playlist>,
+        val history: List<String>,
+        val online: OnlineSearchState,
+        val activeUri: String?
+    )
 
     val uiState: StateFlow<SearchUiState> = combine(
         localInputs,
         libraryInputs
     ) { local, lib ->
         val (q, filter, allSongs) = local
-        val (playlists, history, online) = lib
         val trimmed = q.trim()
         val matchedSongs = if (trimmed.isEmpty()) {
             allSongs.take(6)
@@ -191,9 +198,9 @@ class SearchViewModel @Inject constructor(
             .groupBy { it.album }
             .entries.map { it.key to it.value }
         val matchedPlaylists = if (trimmed.isEmpty()) {
-            playlists
+            lib.playlists
         } else {
-            playlists.filter {
+            lib.playlists.filter {
                 it.name.contains(trimmed, ignoreCase = true) ||
                     it.description.contains(trimmed, ignoreCase = true)
             }
@@ -206,17 +213,40 @@ class SearchViewModel @Inject constructor(
             localArtists = matchedArtists,
             localAlbums = matchedAlbums,
             matchingPlaylists = matchedPlaylists,
-            searchHistory = history,
-            onlineResults = online.first,
-            isLoading = online.second,
-            error = online.third
+            searchHistory = lib.history,
+            onlineResults = lib.online.items,
+            nextPageToken = lib.online.nextPageToken,
+            isLoadingMore = lib.online.isLoadingMore,
+            activeSongUri = lib.activeUri,
+            isLoading = lib.online.isLoading,
+            error = lib.online.error
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SearchUiState())
 
     fun updateQuery(q: String) {
         queryFlow.value = q
+        debounceJob?.cancel()
         if (q.isBlank()) {
-            onlineFlow.value = Triple(emptyList(), false, null)
+            activeSearchJob?.cancel()
+            lastCompletedNormalizedKey = null
+            loadedPageTokens.clear()
+            onlineFlow.value = OnlineSearchState()
+            return
+        }
+
+        val trimmed = q.trim()
+        if (trimmed.length >= 3) {
+            val norm = ApiProtectionUtils.normalizeSearchKey(trimmed)
+            if (norm == lastCompletedNormalizedKey && onlineFlow.value.items.isNotEmpty()) {
+                return
+            }
+            if (protectionManager.coordinator.getCooldownRemainingMs(ApiProvider.YOUTUBE_MUSIC) > 0L) {
+                return
+            }
+            debounceJob = viewModelScope.launch {
+                delay(900L)
+                executeOnlineSearchInternal(trimmed, recordHistory = false)
+            }
         }
     }
 
@@ -230,15 +260,96 @@ class SearchViewModel @Inject constructor(
             queryFlow.value = q
         }
         if (q.isEmpty()) return
+        debounceJob?.cancel()
+        executeOnlineSearchInternal(q, recordHistory = true)
+    }
+
+    private fun executeOnlineSearchInternal(q: String, recordHistory: Boolean) {
+        val norm = ApiProtectionUtils.normalizeSearchKey(q)
+        val cooldownMs = protectionManager.coordinator.getCooldownRemainingMs(ApiProvider.YOUTUBE_MUSIC)
+        if (
+            norm == lastCompletedNormalizedKey &&
+            onlineFlow.value.items.isNotEmpty() &&
+            cooldownMs == 0L
+        ) {
+            return
+        }
+
+        activeSearchJob?.cancel()
+        loadedPageTokens.clear()
+        lastSearchQuery = q
+
+        activeSearchJob = viewModelScope.launch {
+            onlineFlow.value = onlineFlow.value.copy(isLoading = true, isLoadingMore = false, error = null)
+            try {
+                val result = if (recordHistory) {
+                    searchOnlineMusic(q)
+                } else {
+                    searchOnlineMusic.withoutRecording(q)
+                }
+                result.fold(
+                    onSuccess = { (items, nextToken) ->
+                        lastCompletedNormalizedKey = norm
+                        val cooldownNotice = protectionManager.coordinator
+                            .getCooldownRemainingMs(ApiProvider.YOUTUBE_MUSIC)
+                            .takeIf { it > 0L }
+                            ?.let { ApiProtectionUtils.formatFriendlyCooldownMessage(ApiProvider.YOUTUBE_MUSIC, it) }
+                        onlineFlow.value = OnlineSearchState(
+                            items = items,
+                            nextPageToken = nextToken,
+                            isLoading = false,
+                            error = cooldownNotice
+                        )
+                    },
+                    onFailure = { err ->
+                        onlineFlow.value = onlineFlow.value.copy(
+                            isLoading = false,
+                            nextPageToken = null,
+                            error = err.message
+                        )
+                    }
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            }
+        }
+    }
+
+    fun loadMoreOnlineResults() {
+        val cur = onlineFlow.value
+        val token = cur.nextPageToken ?: return
+        if (cur.isLoading || cur.isLoadingMore || lastSearchQuery.isBlank()) return
+        val tokenKey = "${ApiProtectionUtils.normalizeSearchKey(lastSearchQuery)}|$token"
+        if (!loadedPageTokens.add(tokenKey)) return
+
+        val cooldownMs = protectionManager.coordinator.getCooldownRemainingMs(ApiProvider.YOUTUBE_MUSIC)
+        if (cooldownMs > 0L) {
+            loadedPageTokens.remove(tokenKey)
+            onlineFlow.value = cur.copy(
+                error = ApiProtectionUtils.formatFriendlyCooldownMessage(ApiProvider.YOUTUBE_MUSIC, cooldownMs)
+            )
+            return
+        }
+
         viewModelScope.launch {
-            onlineFlow.value = Triple(onlineFlow.value.first, true, null)
-            val result = searchOnlineMusic(q)
+            onlineFlow.value = onlineFlow.value.copy(isLoadingMore = true, error = null)
+            val result = searchOnlineMusic.withoutRecording(lastSearchQuery, token)
             result.fold(
-                onSuccess = { (items, _) ->
-                    onlineFlow.value = Triple(items, false, null)
+                onSuccess = { (moreItems, nextToken) ->
+                    val existingIds = onlineFlow.value.items.mapTo(HashSet()) { it.videoId }
+                    val merged = onlineFlow.value.items + moreItems.filter { existingIds.add(it.videoId) }
+                    onlineFlow.value = onlineFlow.value.copy(
+                        items = merged,
+                        nextPageToken = nextToken,
+                        isLoadingMore = false
+                    )
                 },
                 onFailure = { err ->
-                    onlineFlow.value = Triple(emptyList(), false, err.message)
+                    loadedPageTokens.remove(tokenKey)
+                    onlineFlow.value = onlineFlow.value.copy(
+                        isLoadingMore = false,
+                        error = err.message
+                    )
                 }
             )
         }
@@ -256,30 +367,34 @@ class SearchViewModel @Inject constructor(
     }
 
     fun playLocalSong(song: Song, list: List<Song>) {
-        val idx = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
-        playbackController.playQueue(list, idx)
+        val rawIdx = list.indexOfFirst { it.id == song.id }
+        val targetQueue = if (rawIdx >= 0) list else listOf(song) + list
+        val idx = if (rawIdx >= 0) rawIdx else 0
+        playbackController.playQueue(targetQueue, idx)
         viewModelScope.launch {
             musicRepository.recordPlayback(song.id, song.durationMs)
         }
     }
 
-    fun recordYouTubePlay(video: OnlineVideoItem) {
+    fun playOnlineTrack(videos: List<OnlineVideoItem>, index: Int) {
+        if (videos.isEmpty()) return
+        val safeIdx = index.coerceIn(0, videos.lastIndex)
+        val songQueue = videos.map { it.toSong() }
+        playbackController.playQueue(songQueue, safeIdx)
         viewModelScope.launch {
-            musicRepository.recordYouTubePlayback(video)
+            musicRepository.recordYouTubePlayback(videos[safeIdx])
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(
     bottomClearance: Dp = 156.dp,
     viewModel: SearchViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
-    val context = LocalContext.current
     val accent = ReSicThemeTokens.accent
-    var activeTrackIndex by remember { mutableStateOf<Int?>(null) }
     var inspectedPlaylist by remember { mutableStateOf<Playlist?>(null) }
 
     val showYouTubeSection = state.filter == SearchFilterOption.ALL ||
@@ -301,7 +416,7 @@ fun SearchScreen(
                     color = Color.White
                 )
                 Text(
-                    text = "Search local library tracks and official YouTube Music songs, videos, and playlists",
+                    text = "Search local library tracks and YouTube Music songs directly in your player",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFA1A1AA)
                 )
@@ -451,30 +566,27 @@ fun SearchScreen(
 
         state.error?.let { err ->
             item {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .adaptiveGlassCard(shape = RoundedCornerShape(16.dp))
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
                         text = err,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFE4E4E7)
+                        color = Color(0xFFE4E4E7),
+                        modifier = Modifier.weight(1f)
                     )
                     if (state.query.isNotBlank()) {
+                        Spacer(Modifier.width(10.dp))
                         ReSicGlassPillButton(
-                            text = "Search \"${state.query.trim()}\" on YouTube Music",
-                            icon = Icons.Rounded.OpenInNew,
-                            onClick = {
-                                val intent = Intent(
-                                    Intent.ACTION_VIEW,
-                                    Uri.parse("https://music.youtube.com/search?q=${Uri.encode(state.query.trim())}")
-                                )
-                                context.startActivity(intent)
-                            },
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            text = "Retry",
+                            icon = Icons.Rounded.Refresh,
+                            onClick = { viewModel.executeOnlineSearch() },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
                 }
@@ -486,58 +598,34 @@ fun SearchScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x33EF4444))
+                            .border(1.dp, Color(0x59F87171), CircleShape),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(Color(0x33EF4444))
-                                .border(1.dp, Color(0x59F87171), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Rounded.Album,
-                                contentDescription = null,
-                                tint = Color(0xFFF87171),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = "YouTube Music",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Color.White
-                            )
-                            Text(
-                                text = "Official YouTube Music tracks & audiovisual player",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFA1A1AA)
-                            )
-                        }
+                        Icon(
+                            Icons.Rounded.Album,
+                            contentDescription = null,
+                            tint = Color(0xFFF87171),
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
-                    if (state.query.isNotBlank()) {
-                        IconButton(
-                            onClick = {
-                                val intent = Intent(
-                                    Intent.ACTION_VIEW,
-                                    Uri.parse("https://music.youtube.com/search?q=${Uri.encode(state.query.trim())}")
-                                )
-                                context.startActivity(intent)
-                            }
-                        ) {
-                            Icon(
-                                Icons.Rounded.OpenInNew,
-                                contentDescription = "Open in YouTube Music",
-                                tint = Color(0xFFD4D4D8),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                    Column {
+                        Text(
+                            text = "YouTube Music",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Tap any track to play audio inside ReSic",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFA1A1AA)
+                        )
                     }
                 }
             }
@@ -566,19 +654,24 @@ fun SearchScreen(
             }
 
             itemsIndexed(state.onlineResults, key = { _, it -> it.videoId }) { index, video ->
+                val isCurrent = state.activeSongUri == "youtube://${video.videoId}"
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .adaptiveGlassCard(shape = RoundedCornerShape(16.dp))
-                        .clickable { activeTrackIndex = index }
+                        .clickable { viewModel.playOnlineTrack(state.onlineResults, index) }
                         .padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(58.dp)
+                            .size(54.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                            .border(
+                                1.dp,
+                                if (isCurrent) accent.softBorder else Color.White.copy(alpha = 0.10f),
+                                RoundedCornerShape(12.dp)
+                            )
                     ) {
                         AsyncImage(
                             model = video.thumbnailUrl,
@@ -586,19 +679,6 @@ fun SearchScreen(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.30f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -606,7 +686,7 @@ fun SearchScreen(
                             text = video.title,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
-                            color = Color.White,
+                            color = if (isCurrent) accent.highlight else Color.White,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -618,20 +698,26 @@ fun SearchScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(
-                        onClick = {
-                            val intent = Intent(
-                                Intent.ACTION_VIEW,
-                                Uri.parse("https://music.youtube.com/watch?v=${video.videoId}")
-                            )
-                            context.startActivity(intent)
-                        }
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        Icons.Rounded.PlayArrow,
+                        contentDescription = "Play track",
+                        tint = if (isCurrent) accent.highlight else Color(0xFFD4D4D8),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            if (state.nextPageToken != null) {
+                item {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            Icons.Rounded.OpenInNew,
-                            contentDescription = "Open in YouTube Music",
-                            tint = Color(0xFFA1A1AA),
-                            modifier = Modifier.size(18.dp)
+                        ReSicGlassPillButton(
+                            text = if (state.isLoadingMore) "Loading more..." else "Load More Results",
+                            onClick = { viewModel.loadMoreOnlineResults() },
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
                         )
                     }
                 }
@@ -826,375 +912,4 @@ fun SearchScreen(
             }
         )
     }
-
-    val currentIndex = activeTrackIndex
-    if (currentIndex != null && currentIndex in state.onlineResults.indices) {
-        YouTubeMusicPlayerSheet(
-            queue = state.onlineResults,
-            currentIndex = currentIndex,
-            onIndexChange = { activeTrackIndex = it },
-            onTrackStarted = { viewModel.recordYouTubePlay(it) },
-            onDismiss = { activeTrackIndex = null }
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun YouTubeMusicPlayerSheet(
-    queue: List<OnlineVideoItem>,
-    currentIndex: Int,
-    onIndexChange: (Int) -> Unit,
-    onTrackStarted: (OnlineVideoItem) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val activeVideo = queue.getOrNull(currentIndex) ?: return
-    val context = LocalContext.current
-    val accent = ReSicThemeTokens.accent
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var showVideo by remember(activeVideo.videoId) { mutableStateOf(false) }
-    var playbackStarted by remember(activeVideo.videoId) { mutableStateOf(false) }
-    var playbackBlocked by remember(activeVideo.videoId) { mutableStateOf(false) }
-    var isBuffering by remember(activeVideo.videoId) { mutableStateOf(true) }
-
-    LaunchedEffect(activeVideo.videoId) {
-        onTrackStarted(activeVideo)
-    }
-
-    LaunchedEffect(activeVideo.videoId, playbackStarted) {
-        if (!playbackStarted) {
-            delay(4000)
-            if (!playbackStarted) {
-                playbackBlocked = true
-            }
-        }
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Color(0xFF09090B),
-        dragHandle = null
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = activeVideo.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${activeVideo.channelTitle} · YouTube Music",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFA1A1AA)
-                    )
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.08f))
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(18.dp))
-                }
-            }
-
-            val showPlayerSurface = showVideo || playbackBlocked
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (showPlayerSurface) Modifier.aspectRatio(16f / 9f)
-                        else Modifier.height(228.dp)
-                    )
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xFF0E0E13))
-                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(20.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                YouTubeEmbedPlayerBox(
-                    videoId = activeVideo.videoId,
-                    modifier = if (showPlayerSurface) {
-                        Modifier.fillMaxSize()
-                    } else {
-                        Modifier.size(width = 240.dp, height = 135.dp).alpha(0.01f)
-                    },
-                    onStateChanged = { ytState ->
-                        when (ytState) {
-                            1 -> {
-                                playbackStarted = true
-                                playbackBlocked = false
-                                isBuffering = false
-                            }
-                            3 -> {
-                                isBuffering = true
-                            }
-                            0 -> {
-                                if (currentIndex < queue.lastIndex) {
-                                    onIndexChange(currentIndex + 1)
-                                }
-                            }
-                        }
-                    },
-                    onPlaybackError = {
-                        playbackBlocked = true
-                        isBuffering = false
-                    }
-                )
-
-                if (!showPlayerSurface) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        AsyncImage(
-                            model = activeVideo.thumbnailUrl,
-                            contentDescription = activeVideo.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(168.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
-                        )
-                        Text(
-                            text = when {
-                                playbackStarted -> "Playing audio via YouTube Music"
-                                isBuffering -> "Starting audio..."
-                                else -> "Ready · YouTube Music"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFA1A1AA)
-                        )
-                    }
-                }
-            }
-
-            if (playbackBlocked) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0x1AF59E0B))
-                        .border(1.dp, Color(0x33FBBF24), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Playback blocked — tap video above or open YT Music",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFFDE68A),
-                        modifier = Modifier.weight(1f),
-                        maxLines = 2
-                    )
-                    IconButton(
-                        onClick = { playbackBlocked = false },
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            contentDescription = "Dismiss prompt",
-                            tint = Color(0xFFFDE68A),
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ReSicGlassPillButton(
-                    text = "Prev",
-                    icon = Icons.Rounded.SkipPrevious,
-                    enabled = currentIndex > 0,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                    onClick = { onIndexChange(currentIndex - 1) }
-                )
-
-                val videoBorder = if (showVideo) accent.softBorder else Color.White.copy(alpha = 0.14f)
-                val videoBg = if (showVideo) accent.softBg else Color.White.copy(alpha = 0.08f)
-                val videoFg = if (showVideo) accent.highlight else Color.White
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(videoBg)
-                        .border(1.dp, videoBorder, RoundedCornerShape(12.dp))
-                        .clickable {
-                            if (showVideo) {
-                                showVideo = false
-                                playbackBlocked = false
-                            } else {
-                                showVideo = true
-                            }
-                        }
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        if (showVideo) Icons.Rounded.MusicNote else Icons.Rounded.Videocam,
-                        contentDescription = null,
-                        tint = videoFg,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = if (showVideo) "Music" else "Video",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = videoFg,
-                        maxLines = 1
-                    )
-                }
-
-                ReSicGlassPillButton(
-                    text = "YT Music",
-                    icon = Icons.Rounded.OpenInNew,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                    onClick = {
-                        val intent = Intent(
-                            Intent.ACTION_VIEW,
-                            Uri.parse("https://music.youtube.com/watch?v=${activeVideo.videoId}")
-                        )
-                        context.startActivity(intent)
-                    }
-                )
-
-                ReSicGlassPillButton(
-                    text = "Next",
-                    icon = Icons.Rounded.SkipNext,
-                    enabled = currentIndex < queue.lastIndex,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                    onClick = { onIndexChange(currentIndex + 1) }
-                )
-            }
-
-            Spacer(Modifier.height(12.dp))
-        }
-    }
-}
-
-private class ReSicYouTubeBridge(
-    private val onState: (Int) -> Unit,
-    private val onError: () -> Unit
-) {
-    @JavascriptInterface
-    fun onPlayerState(state: Int) {
-        onState(state)
-    }
-
-    @JavascriptInterface
-    fun onPlayerError() {
-        onError()
-    }
-}
-
-@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
-@Composable
-private fun YouTubeEmbedPlayerBox(
-    videoId: String,
-    modifier: Modifier = Modifier,
-    onStateChanged: (Int) -> Unit,
-    onPlaybackError: () -> Unit
-) {
-    val safeVideoId = remember(videoId) {
-        videoId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
-    }
-    val embedHtml = remember(safeVideoId) {
-        """
-        <!DOCTYPE html>
-        <html>
-          <body style="margin:0;padding:0;background:#000;overflow:hidden;">
-            <div id="player" style="position:fixed;inset:0;width:100%;height:100%;"></div>
-            <script src="https://www.youtube.com/iframe_api"></script>
-            <script>
-              function onYouTubeIframeAPIReady() {
-                new YT.Player('player', {
-                  width: '100%',
-                  height: '100%',
-                  host: 'https://www.youtube-nocookie.com',
-                  videoId: '$safeVideoId',
-                  playerVars: { autoplay: 1, rel: 0, modestbranding: 1, playsinline: 1 },
-                  events: {
-                    onReady: function(ev) { try { ev.target.playVideo(); } catch (e) {} },
-                    onStateChange: function(ev) {
-                      if (window.ReSicBridge) { window.ReSicBridge.onPlayerState(ev.data); }
-                    },
-                    onError: function() {
-                      if (window.ReSicBridge) { window.ReSicBridge.onPlayerError(); }
-                    }
-                  }
-                });
-              }
-            </script>
-          </body>
-        </html>
-        """.trimIndent()
-    }
-
-    AndroidView(
-        modifier = modifier,
-        factory = { ctx ->
-            WebView(ctx).apply {
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.mediaPlaybackRequiresUserGesture = false
-                settings.cacheMode = WebSettings.LOAD_DEFAULT
-                webChromeClient = WebChromeClient()
-                webViewClient = object : WebViewClient() {
-                    override fun onReceivedError(
-                        view: WebView?,
-                        request: WebResourceRequest?,
-                        error: WebResourceError?
-                    ) {
-                        if (request?.isForMainFrame == true) {
-                            onPlaybackError()
-                        }
-                    }
-                }
-                addJavascriptInterface(
-                    ReSicYouTubeBridge(
-                        onState = { code -> post { onStateChanged(code) } },
-                        onError = { post { onPlaybackError() } }
-                    ),
-                    "ReSicBridge"
-                )
-            }
-        },
-        update = { webView ->
-            if (webView.tag != videoId) {
-                webView.tag = videoId
-                webView.loadDataWithBaseURL(
-                    "https://www.youtube-nocookie.com",
-                    embedHtml,
-                    "text/html",
-                    "utf-8",
-                    null
-                )
-            }
-        }
-    )
 }

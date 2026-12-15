@@ -1,6 +1,6 @@
 export type NavTab = 'home' | 'library' | 'local' | 'search';
 
-export type NowPlayingLayout = 'default' | 'vinyl' | 'poster';
+export type NowPlayingLayout = 'classic' | 'vinyl' | 'fullscreen';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 

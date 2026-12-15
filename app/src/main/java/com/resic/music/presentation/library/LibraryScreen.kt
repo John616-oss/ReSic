@@ -112,9 +112,9 @@ class LibraryViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryUiState())
 
     fun playSong(song: Song, queue: List<Song>) {
-        val localQueue = queue.filter { !it.contentUri.startsWith("youtube://") }
-        val targetQueue = if (localQueue.isNotEmpty()) localQueue else queue
-        val idx = targetQueue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+        val rawIdx = queue.indexOfFirst { it.id == song.id }
+        val targetQueue = if (rawIdx >= 0) queue else listOf(song) + queue
+        val idx = if (rawIdx >= 0) rawIdx else 0
         playbackController.playQueue(targetQueue, idx)
         viewModelScope.launch {
             musicRepository.recordPlayback(song.id, song.durationMs)

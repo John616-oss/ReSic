@@ -5,6 +5,7 @@ import com.resic.music.domain.model.ListeningStats
 import com.resic.music.domain.model.OnlineVideoItem
 import com.resic.music.domain.model.Playlist
 import com.resic.music.domain.model.Song
+import com.resic.music.domain.model.SongLyrics
 import com.resic.music.domain.model.SortOrder
 import kotlinx.coroutines.flow.Flow
 
@@ -35,6 +36,10 @@ interface DiscoveryRepository {
         seedQueries: List<String>,
         excludeVideoIds: Set<String>
     ): Result<List<OnlineVideoItem>>
+}
+
+interface LyricsRepository {
+    suspend fun getLyricsForSong(song: Song, forceRefresh: Boolean = false): SongLyrics
 }
 
 interface SettingsRepository {

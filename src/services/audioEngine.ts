@@ -13,6 +13,8 @@ export class ReSicAudioEngine {
   private virtualizerDelay: DelayNode | null = null;
   private virtualizerGain: GainNode | null = null;
   private pannerNode: StereoPannerNode | null = null;
+  private analyserNode: AnalyserNode | null = null;
+  private analyserBins: Uint8Array<ArrayBuffer> | null = null;
   private masterGain: GainNode | null = null;
   private synthGain: GainNode | null = null;
 
@@ -26,6 +28,7 @@ export class ReSicAudioEngine {
   private onTimeUpdate: TimeCallback = () => {};
   private onEnded: EndedCallback = () => {};
   private eqSettings: EqualizerSettings;
+  private volumeLevel = 0.85;
 
   constructor(initialEq: EqualizerSettings) {
     this.eqSettings = initialEq;
@@ -61,13 +64,18 @@ export class ReSicAudioEngine {
       this.virtualizerGain.gain.value = 0;
 
       this.pannerNode = this.ctx.createStereoPanner();
+      this.analyserNode = this.ctx.createAnalyser();
+      this.analyserNode.fftSize = 64;
+      this.analyserNode.smoothingTimeConstant = 0.78;
+      this.analyserBins = new Uint8Array(this.analyserNode.frequencyBinCount);
+
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = 0.85;
+      this.masterGain.gain.value = this.volumeLevel;
 
       this.synthGain = this.ctx.createGain();
       this.synthGain.gain.value = 0.45;
 
-      // Build processing chain: input -> eqNodes -> bassNode -> panner -> masterGain -> destination
+      // Build processing chain: input -> eqNodes -> bassNode -> panner -> analyser -> masterGain -> destination
       for (let i = 0; i < this.eqNodes.length - 1; i += 1) {
         this.eqNodes[i].connect(this.eqNodes[i + 1]);
       }
@@ -78,7 +86,8 @@ export class ReSicAudioEngine {
       this.virtualizerDelay.connect(this.virtualizerGain);
       this.virtualizerGain.connect(this.pannerNode);
 
-      this.pannerNode.connect(this.masterGain);
+      this.pannerNode.connect(this.analyserNode);
+      this.analyserNode.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
 
       this.synthGain.connect(this.eqNodes[0]);
@@ -137,6 +146,54 @@ export class ReSicAudioEngine {
     if (this.audioEl) {
       this.audioEl.playbackRate = eq.playbackSpeed;
     }
+  }
+
+  public setVolume(volume0to1: number) {
+    const clamped = Math.max(0, Math.min(1, volume0to1));
+    this.volumeLevel = clamped;
+    if (this.ctx && this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(clamped, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  public getVolume(): number {
+    return this.volumeLevel;
+  }
+
+  public getFrequencyBands(barCount: number): number[] | null {
+    if (!this.analyserNode || !this.analyserBins || !this.isPlayingState) return null;
+    if (this.currentSong?.sourceKind === 'youtube-music') return null;
+    this.analyserNode.getByteFrequencyData(this.analyserBins);
+    const len = this.analyserBins.length;
+    if (len === 0) return null;
+    const bands: number[] = [];
+    let energySum = 0;
+    for (let i = 0; i < barCount; i += 1) {
+      const binIndex = Math.min(len - 1, Math.floor((i / barCount) * (len * 0.72)));
+      const level = this.analyserBins[binIndex] / 255;
+      energySum += level;
+      bands.push(level);
+    }
+    return energySum > 0.01 ? bands : null;
+  }
+
+  public async setOutputDevice(deviceId: string): Promise<boolean> {
+    const sinkTarget = deviceId || '';
+    try {
+      const ctxWithSink = this.ctx as (AudioContext & { setSinkId?: (id: string) => Promise<void> }) | null;
+      if (ctxWithSink?.setSinkId) {
+        await ctxWithSink.setSinkId(sinkTarget);
+        return true;
+      }
+      const audioWithSink = this.audioEl as (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | null;
+      if (audioWithSink?.setSinkId) {
+        await audioWithSink.setSinkId(sinkTarget);
+        return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
   }
 
   public async loadAndPlay(song: Song, startSec = 0, autoPlay = true) {

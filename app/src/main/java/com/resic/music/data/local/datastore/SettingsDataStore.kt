@@ -61,6 +61,13 @@ class SettingsDataStore @Inject constructor(
 
     private val gson = Gson()
 
+    private fun parseNowPlayingLayout(raw: String?): NowPlayingLayout = when (raw) {
+        "VINYL" -> NowPlayingLayout.VINYL
+        "FULLSCREEN", "POSTER", "LYRICS" -> NowPlayingLayout.FULLSCREEN
+        "CLASSIC", "DEFAULT" -> NowPlayingLayout.CLASSIC
+        else -> NowPlayingLayout.CLASSIC
+    }
+
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
         AppSettings(
             autoPlay = prefs[Keys.AUTO_PLAY] ?: true,
@@ -68,16 +75,17 @@ class SettingsDataStore @Inject constructor(
             gaplessPlayback = prefs[Keys.GAPLESS] ?: true,
             crossfadeSec = prefs[Keys.CROSSFADE] ?: 2,
             defaultShuffle = prefs[Keys.DEFAULT_SHUFFLE] ?: false,
-            defaultRepeat = prefs[Keys.DEFAULT_REPEAT]?.let { RepeatModeSetting.valueOf(it) }
-                ?: RepeatModeSetting.OFF,
+            defaultRepeat = prefs[Keys.DEFAULT_REPEAT]?.let {
+                runCatching { RepeatModeSetting.valueOf(it) }.getOrNull()
+            } ?: RepeatModeSetting.OFF,
             pureBlackAmoled = prefs[Keys.PURE_BLACK] ?: true,
             glassIntensity = prefs[Keys.GLASS_INTENSITY] ?: 0.68f,
-            accentTheme = prefs[Keys.ACCENT_THEME]?.let { AccentTheme.valueOf(it) }
-                ?: AccentTheme.VIOLET,
+            accentTheme = prefs[Keys.ACCENT_THEME]?.let {
+                runCatching { AccentTheme.valueOf(it) }.getOrNull()
+            } ?: AccentTheme.VIOLET,
             dynamicArtworkBackground = prefs[Keys.DYNAMIC_ARTWORK] ?: true,
             animationsEnabled = prefs[Keys.ANIMATIONS] ?: true,
-            nowPlayingLayout = prefs[Keys.NOW_PLAYING_LAYOUT]?.let { NowPlayingLayout.valueOf(it) }
-                ?: NowPlayingLayout.VINYL,
+            nowPlayingLayout = parseNowPlayingLayout(prefs[Keys.NOW_PLAYING_LAYOUT]),
             excludedFolders = prefs[Keys.EXCLUDED_FOLDERS] ?: emptySet(),
             equalizer = EqualizerConfig(
                 enabled = prefs[Keys.EQ_ENABLED] ?: true,
@@ -97,16 +105,17 @@ class SettingsDataStore @Inject constructor(
                 gaplessPlayback = prefs[Keys.GAPLESS] ?: true,
                 crossfadeSec = prefs[Keys.CROSSFADE] ?: 2,
                 defaultShuffle = prefs[Keys.DEFAULT_SHUFFLE] ?: false,
-                defaultRepeat = prefs[Keys.DEFAULT_REPEAT]?.let { RepeatModeSetting.valueOf(it) }
-                    ?: RepeatModeSetting.OFF,
+                defaultRepeat = prefs[Keys.DEFAULT_REPEAT]?.let {
+                    runCatching { RepeatModeSetting.valueOf(it) }.getOrNull()
+                } ?: RepeatModeSetting.OFF,
                 pureBlackAmoled = prefs[Keys.PURE_BLACK] ?: true,
                 glassIntensity = prefs[Keys.GLASS_INTENSITY] ?: 0.68f,
-                accentTheme = prefs[Keys.ACCENT_THEME]?.let { AccentTheme.valueOf(it) }
-                    ?: AccentTheme.VIOLET,
+                accentTheme = prefs[Keys.ACCENT_THEME]?.let {
+                    runCatching { AccentTheme.valueOf(it) }.getOrNull()
+                } ?: AccentTheme.VIOLET,
                 dynamicArtworkBackground = prefs[Keys.DYNAMIC_ARTWORK] ?: true,
                 animationsEnabled = prefs[Keys.ANIMATIONS] ?: true,
-                nowPlayingLayout = prefs[Keys.NOW_PLAYING_LAYOUT]?.let { NowPlayingLayout.valueOf(it) }
-                    ?: NowPlayingLayout.VINYL,
+                nowPlayingLayout = parseNowPlayingLayout(prefs[Keys.NOW_PLAYING_LAYOUT]),
                 excludedFolders = prefs[Keys.EXCLUDED_FOLDERS] ?: emptySet(),
                 equalizer = EqualizerConfig(
                     enabled = prefs[Keys.EQ_ENABLED] ?: true,

@@ -493,22 +493,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/8 space-y-3">
-                  <p className="text-sm text-zinc-200">Default Now Playing Layout</p>
-                  <div className="flex gap-2">
-                    {(['default', 'vinyl', 'poster'] as NowPlayingLayout[]).map((l) => (
+                  <p className="text-sm text-zinc-200">Player Appearance</p>
+                  <div className="flex flex-wrap gap-2">
+                    {(
+                      [
+                        { id: 'classic', label: 'Classic Immersion' },
+                        { id: 'vinyl', label: 'Vinyl Play' },
+                        { id: 'fullscreen', label: 'Full-Screen Dynamic' },
+                      ] as { id: NowPlayingLayout; label: string }[]
+                    ).map((l) => (
                       <button
-                        key={l}
+                        key={l.id}
                         type="button"
                         onClick={() =>
-                          onUpdateSettings((prev) => ({ ...prev, nowPlayingLayout: l }))
+                          onUpdateSettings((prev) => ({ ...prev, nowPlayingLayout: l.id }))
                         }
-                        className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold capitalize ${
-                          settings.nowPlayingLayout === l
+                        className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold ${
+                          settings.nowPlayingLayout === l.id
                             ? 'bg-white text-black'
                             : 'bg-white/[0.06] text-zinc-300 hover:bg-white/10'
                         }`}
                       >
-                        {l}
+                        {l.label}
                       </button>
                     ))}
                   </div>

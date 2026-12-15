@@ -647,7 +647,11 @@ fun ReSicSongInfoDialog(
     song: Song,
     onClose: () -> Unit
 ) {
-    val formatLabel = song.mimeType.substringAfter('/').uppercase().ifBlank { "AUDIO" }
+    val formatLabel = if (song.mimeType == "audio/youtube") {
+        "YouTube Music"
+    } else {
+        song.mimeType.substringAfter('/').uppercase().ifBlank { "AUDIO" }
+    }
     val sizeKb = song.sizeBytes / 1024L
     val sizeLabel = if (sizeKb >= 1024L) {
         String.format("%.1f MB", sizeKb / 1024f)

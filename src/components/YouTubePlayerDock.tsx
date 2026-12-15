@@ -13,12 +13,14 @@ export interface YouTubePlayerHandle {
   pause: () => void;
   seekTo: (seconds: number) => void;
   setPlaybackRate: (rate: number) => void;
+  setVolume: (percent0to100: number) => void;
 }
 
 interface YouTubePlayerDockProps {
   song: Song | null;
   isPlaying: boolean;
   playbackSpeed: number;
+  volume?: number;
   showVideoStage: boolean;
   showBlockedModal: boolean;
   onCloseBlockedModal: () => void;
@@ -35,6 +37,7 @@ interface YTPlayerInstance {
   loadVideoById: (videoId: string) => void;
   loadPlaylist: (opts: { list: string; listType: 'playlist' }) => void;
   setPlaybackRate: (rate: number) => void;
+  setVolume: (volume: number) => void;
   getCurrentTime: () => number;
   getDuration: () => number;
   destroy: () => void;
@@ -101,6 +104,7 @@ export const YouTubePlayerDock = React.forwardRef<YouTubePlayerHandle, YouTubePl
       song,
       isPlaying,
       playbackSpeed,
+      volume = 0.85,
       showVideoStage,
       showBlockedModal,
       onCloseBlockedModal,
@@ -126,7 +130,7 @@ export const YouTubePlayerDock = React.forwardRef<YouTubePlayerHandle, YouTubePl
       onCloseBlockedModal,
       onEnded,
     });
-    const latestStateRef = useRef({ song, isPlaying, playbackSpeed });
+    const latestStateRef = useRef({ song, isPlaying, playbackSpeed, volume });
 
     callbacksRef.current = {
       onTimeUpdate,
@@ -135,7 +139,7 @@ export const YouTubePlayerDock = React.forwardRef<YouTubePlayerHandle, YouTubePl
       onCloseBlockedModal,
       onEnded,
     };
-    latestStateRef.current = { song, isPlaying, playbackSpeed };
+    latestStateRef.current = { song, isPlaying, playbackSpeed, volume };
 
     useImperativeHandle(ref, () => ({
       play: () => {
@@ -157,6 +161,11 @@ export const YouTubePlayerDock = React.forwardRef<YouTubePlayerHandle, YouTubePl
       setPlaybackRate: (rate: number) => {
         if (readyRef.current) {
           playerRef.current?.setPlaybackRate(rate);
+        }
+      },
+      setVolume: (percent0to100: number) => {
+        if (readyRef.current) {
+          playerRef.current?.setVolume(Math.max(0, Math.min(100, Math.round(percent0to100))));
         }
       },
     }));
@@ -203,10 +212,11 @@ export const YouTubePlayerDock = React.forwardRef<YouTubePlayerHandle, YouTubePl
           events: {
             onReady: () => {
               readyRef.current = true;
-              const { song: cur, isPlaying: playing, playbackSpeed: speed } =
+              const { song: cur, isPlaying: playing, playbackSpeed: speed, volume: vol } =
                 latestStateRef.current;
               if (cur?.sourceKind === 'youtube-music') {
                 playerRef.current?.setPlaybackRate(speed);
+                playerRef.current?.setVolume(Math.round(vol * 100));
                 if (playing) {
                   playAttemptStartedAtRef.current = Date.now();
                   playerRef.current?.playVideo();
@@ -272,17 +282,18 @@ export const YouTubePlayerDock = React.forwardRef<YouTubePlayerHandle, YouTubePl
       }
     }, [isYouTubeSong, song, playbackSpeed]);
 
-    // Sync play/pause & speed
+    // Sync play/pause, speed & volume
     useEffect(() => {
       if (!readyRef.current || !playerRef.current || !isYouTubeSong) return;
       playerRef.current.setPlaybackRate(playbackSpeed);
+      playerRef.current.setVolume(Math.round(volume * 100));
       if (isPlaying) {
         playAttemptStartedAtRef.current = Date.now();
         playerRef.current.playVideo();
       } else {
         playerRef.current.pauseVideo();
       }
-    }, [isPlaying, isYouTubeSong, playbackSpeed]);
+    }, [isPlaying, isYouTubeSong, playbackSpeed, volume]);
 
     // Watchdog: show compact prompt ONLY if YouTube blocks or stalls playback
     useEffect(() => {

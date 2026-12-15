@@ -27,6 +27,7 @@ import androidx.navigation.compose.rememberNavController
 import com.resic.music.presentation.components.BottomTab
 import com.resic.music.presentation.components.FloatingBottomNav
 import com.resic.music.presentation.components.FloatingMiniPlayer
+import com.resic.music.presentation.components.YouTubeWebPlayerHost
 import com.resic.music.presentation.home.HomeScreen
 import com.resic.music.presentation.library.LibraryScreen
 import com.resic.music.presentation.localmusic.LocalMusicScreen
@@ -62,6 +63,11 @@ fun ReSicRootShell(playerViewModel: PlayerViewModel = hiltViewModel()) {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
+        YouTubeWebPlayerHost(
+            playerViewModel = playerViewModel,
+            modifier = Modifier.align(Alignment.TopStart)
+        )
+
         if (showSettings) {
             SettingsScreen(
                 initialSection = settingsSection,
@@ -134,7 +140,12 @@ fun ReSicRootShell(playerViewModel: PlayerViewModel = hiltViewModel()) {
 
         if (showNowPlaying && playback.currentSong != null) {
             NowPlayingScreen(
+                activeTab = activeTab,
                 onClose = { showNowPlaying = false },
+                onNavigateTab = { tab ->
+                    showNowPlaying = false
+                    navigateToTab(tab)
+                },
                 onOpenEqualizer = {
                     showNowPlaying = false
                     settingsSection = SettingsSection.AUDIO

@@ -36,6 +36,10 @@ import {
   type OnlineRecommendationsCache,
 } from './services/persistence';
 import {
+  apiProtection,
+  formatFriendlyCooldownMessage,
+} from './services/apiProtection';
+import {
   fetchPersonalizedOnlineRecommendations,
   YouTubeDiscoveryError,
 } from './services/youtubeDiscovery';
@@ -151,6 +155,15 @@ export default function App() {
   const [scanMessage, setScanMessage] = useState<string | null>(null);
   const [storageVersion, setStorageVersion] = useState(0);
 
+  const [volume, setVolume] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('resic_volume_v1'));
+      return Number.isFinite(saved) && saved >= 0 && saved <= 1 ? saved : 0.85;
+    } catch {
+      return 0.85;
+    }
+  });
+
   const currentSong = queue[currentIndex] ?? null;
 
   useEffect(() => {
@@ -173,6 +186,16 @@ export default function App() {
     engineRef.current?.applyEqualizer(settings.equalizer);
     setStorageVersion((v) => v + 1);
   }, [settings]);
+
+  useEffect(() => {
+    engineRef.current?.setVolume(volume);
+    youtubeDockRef.current?.setVolume(Math.round(volume * 100));
+    try {
+      localStorage.setItem('resic_volume_v1', String(volume));
+    } catch {
+      // ignore
+    }
+  }, [volume]);
 
   useEffect(() => {
     savePlaylists(playlists);
@@ -558,6 +581,8 @@ export default function App() {
   searchHistoryRef.current = searchHistory;
   recommendationsCacheRef.current = recommendationsCache;
 
+  const recAbortRef = useRef<AbortController | null>(null);
+
   const refreshOnlineRecommendations = useCallback(async (force = false) => {
     const cached = recommendationsCacheRef.current;
     const plan = deriveRecommendationSeeds(recentSongsRef.current, searchHistoryRef.current);
@@ -573,6 +598,18 @@ export default function App() {
       return;
     }
 
+    const cooldownMs = apiProtection.getCooldownRemainingMs('youtube_music');
+    if (cooldownMs > 0) {
+      const msg = formatFriendlyCooldownMessage('youtube_music', cooldownMs);
+      const hasCached = (cached?.items.length ?? 0) > 0;
+      setRecommendationNotice(hasCached ? `${msg} Showing cached online picks.` : msg);
+      return;
+    }
+
+    recAbortRef.current?.abort();
+    const controller = new AbortController();
+    recAbortRef.current = controller;
+
     const reqId = ++recRequestSeqRef.current;
     setIsLoadingRecommendations(true);
     setRecommendationNotice(null);
@@ -582,8 +619,9 @@ export default function App() {
         recentSongs: recentSongsRef.current,
         searchHistory: searchHistoryRef.current,
         limit: 6,
+        signal: controller.signal,
       });
-      if (reqId !== recRequestSeqRef.current) return;
+      if (reqId !== recRequestSeqRef.current || controller.signal.aborted) return;
       const nextCache: OnlineRecommendationsCache = {
         items: res.items,
         seedKey: res.seedKey,
@@ -594,7 +632,8 @@ export default function App() {
       saveOnlineRecommendationsCache(nextCache);
       setStorageVersion((v) => v + 1);
     } catch (err) {
-      if (reqId !== recRequestSeqRef.current) return;
+      if (reqId !== recRequestSeqRef.current || controller.signal.aborted) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       const hasCached = (recommendationsCacheRef.current?.items.length ?? 0) > 0;
       if (err instanceof YouTubeDiscoveryError) {
         setRecommendationNotice(
@@ -616,8 +655,11 @@ export default function App() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void refreshOnlineRecommendations(false);
-    }, 300);
-    return () => window.clearTimeout(timer);
+    }, 500);
+    return () => {
+      window.clearTimeout(timer);
+      recAbortRef.current?.abort();
+    };
   }, [recommendationSeedPlan.seedKey, refreshOnlineRecommendations]);
 
   const stats = useMemo(
@@ -747,6 +789,7 @@ export default function App() {
         song={currentSong}
         isPlaying={isPlaying}
         playbackSpeed={settings.equalizer.playbackSpeed}
+        volume={volume}
         showVideoStage={
           isNowPlayingOpen &&
           showYouTubeVideo &&
@@ -835,6 +878,7 @@ export default function App() {
       {/* Full-Screen Now Playing */}
       <NowPlayingModal
         isOpen={isNowPlayingOpen}
+        activeTab={activeTab}
         song={currentSong}
         queue={queue}
         currentIndex={currentIndex}
@@ -849,8 +893,17 @@ export default function App() {
         accentColor={settings.accentColor}
         dynamicArtworkBg={settings.dynamicArtworkBackground}
         animationsEnabled={settings.animationsEnabled}
+        getFrequencyBands={(count) => engineRef.current?.getFrequencyBands(count) ?? null}
+        onSelectOutputDevice={(deviceId: string) =>
+          engineRef.current?.setOutputDevice(deviceId) ?? Promise.resolve(false)
+        }
         showYouTubeVideo={showYouTubeVideo}
         onToggleYouTubeVideo={() => setShowYouTubeVideo((v) => !v)}
+        onNavigateTab={(tab) => {
+          setIsNowPlayingOpen(false);
+          setShowYouTubeVideo(false);
+          setActiveTab(tab);
+        }}
         onClose={() => {
           setIsNowPlayingOpen(false);
           setShowYouTubeVideo(false);

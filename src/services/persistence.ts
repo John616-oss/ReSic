@@ -6,6 +6,8 @@ import type {
   SearchHistoryItem,
   Song,
 } from '../types/music';
+import { clearAllLyricsCache } from './lyricsService';
+import { clearYouTubeDiscoveryCaches } from './youtubeDiscovery';
 
 const KEYS = {
   SETTINGS: 'resic_settings_v1',
@@ -38,7 +40,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   accentColor: 'violet',
   dynamicArtworkBackground: true,
   animationsEnabled: true,
-  nowPlayingLayout: 'vinyl',
+  nowPlayingLayout: 'classic',
   excludedFolders: [],
   includedFolders: [],
   equalizer: {
@@ -70,11 +72,18 @@ function writeJson<T>(key: string, value: T): void {
   }
 }
 
+function normalizeNowPlayingLayout(raw: unknown): AppSettings['nowPlayingLayout'] {
+  if (raw === 'vinyl') return 'vinyl';
+  if (raw === 'fullscreen' || raw === 'poster' || raw === 'lyrics') return 'fullscreen';
+  return 'classic';
+}
+
 export function loadSettings(): AppSettings {
   const saved = readJson<Partial<AppSettings>>(KEYS.SETTINGS, {});
   return {
     ...DEFAULT_SETTINGS,
     ...saved,
+    nowPlayingLayout: normalizeNowPlayingLayout(saved.nowPlayingLayout),
     equalizer: {
       ...DEFAULT_SETTINGS.equalizer,
       ...(saved.equalizer ?? {}),
@@ -199,6 +208,8 @@ export function clearNonEssentialCache(): void {
     localStorage.removeItem(KEYS.SEARCH_HISTORY);
     localStorage.removeItem(KEYS.RECENTLY_PLAYED);
     localStorage.removeItem(KEYS.RECOMMENDATIONS_CACHE);
+    clearYouTubeDiscoveryCaches();
+    clearAllLyricsCache();
   } catch {
     // ignore
   }

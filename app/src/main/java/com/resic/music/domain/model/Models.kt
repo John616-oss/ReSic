@@ -1,9 +1,9 @@
 package com.resic.music.domain.model
 
 enum class NowPlayingLayout {
-    DEFAULT,
+    CLASSIC,
     VINYL,
-    POSTER
+    FULLSCREEN
 }
 
 enum class RepeatModeSetting {
@@ -64,7 +64,27 @@ data class OnlineVideoItem(
     val thumbnailUrl: String,
     val publishedAt: String,
     val description: String
-)
+) {
+    fun toSong(durationMs: Long = 210_000L): Song {
+        val onlineId = -(kotlin.math.abs(videoId.hashCode().toLong()) + 10_000L)
+        return Song(
+            id = onlineId,
+            title = title,
+            artist = channelTitle,
+            album = "YouTube Music",
+            albumId = 0L,
+            durationMs = durationMs,
+            contentUri = "youtube://$videoId",
+            artworkUri = thumbnailUrl.ifBlank { null },
+            mimeType = "audio/youtube",
+            bitrate = 0,
+            sizeBytes = 0L,
+            folderPath = "YouTube Music (Streaming)",
+            dateAddedSec = System.currentTimeMillis() / 1000L,
+            genre = "YouTube Music"
+        )
+    }
+}
 
 data class EqualizerConfig(
     val enabled: Boolean = true,
@@ -87,7 +107,21 @@ data class AppSettings(
     val accentTheme: AccentTheme = AccentTheme.VIOLET,
     val dynamicArtworkBackground: Boolean = true,
     val animationsEnabled: Boolean = true,
-    val nowPlayingLayout: NowPlayingLayout = NowPlayingLayout.VINYL,
+    val nowPlayingLayout: NowPlayingLayout = NowPlayingLayout.CLASSIC,
     val excludedFolders: Set<String> = emptySet(),
     val equalizer: EqualizerConfig = EqualizerConfig()
+)
+
+data class LyricLine(
+    val timeMs: Long,
+    val text: String
+)
+
+data class SongLyrics(
+    val trackName: String,
+    val artistName: String,
+    val syncedLines: List<LyricLine> = emptyList(),
+    val plainLyrics: String? = null,
+    val instrumental: Boolean = false,
+    val hasLyrics: Boolean = syncedLines.isNotEmpty() || !plainLyrics.isNullOrBlank() || instrumental
 )

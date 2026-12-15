@@ -458,11 +458,19 @@ fun SettingsScreen(
                                 .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Default Now Playing Layout", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE4E4E7))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Player Appearance", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE4E4E7))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 NowPlayingLayout.entries.forEach { layout ->
+                                    val label = when (layout) {
+                                        NowPlayingLayout.CLASSIC -> "Classic Immersion"
+                                        NowPlayingLayout.VINYL -> "Vinyl Play"
+                                        NowPlayingLayout.FULLSCREEN -> "Full-Screen Dynamic"
+                                    }
                                     ReSicSegmentedChip(
-                                        label = layout.name.lowercase().replaceFirstChar { it.uppercase() },
+                                        label = label,
                                         selected = settings.nowPlayingLayout == layout,
                                         onClick = { viewModel.update { it.copy(nowPlayingLayout = layout) } }
                                     )

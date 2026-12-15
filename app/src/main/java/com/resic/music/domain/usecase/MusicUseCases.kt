@@ -46,4 +46,10 @@ class SearchOnlineMusicUseCase @Inject constructor(
         }
         return discoveryRepository.searchYouTubeMusic(query.trim(), pageToken)
     }
+
+    suspend fun withoutRecording(
+        query: String,
+        pageToken: String? = null
+    ): Result<Pair<List<OnlineVideoItem>, String?>> =
+        discoveryRepository.searchYouTubeMusic(query.trim(), pageToken)
 }

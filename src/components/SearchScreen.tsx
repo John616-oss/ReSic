@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Clock,
   Disc3,
@@ -12,6 +12,12 @@ import {
   X,
 } from 'lucide-react';
 import { CURATED_YOUTUBE_DISCOVERY, TRENDING_SEARCHES } from '../data/catalog';
+import {
+  apiProtection,
+  formatFriendlyCooldownMessage,
+  normalizeQueryKey,
+  type ProviderHealthSnapshot,
+} from '../services/apiProtection';
 import type {
   AccentColor,
   OnlineVideoResult,
@@ -25,7 +31,7 @@ import { getAccentTokens, getGlassStyle } from '../utils/themeTokens';
 import { getYouTubeMusicExternalUrl } from '../utils/youtubeMusic';
 
 import {
-  fetchYouTubeMusicTracks,
+  fetchYouTubeMusicTracksPage,
   YouTubeDiscoveryError,
   type YouTubeSearchMode,
 } from '../services/youtubeDiscovery';
@@ -74,9 +80,40 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
   const [liveVideos, setLiveVideos] = useState<OnlineVideoResult[]>(CURATED_YOUTUBE_DISCOVERY);
   const [isUsingLiveApiResults, setIsUsingLiveApiResults] = useState(false);
   const [isSearchingApi, setIsSearchingApi] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [nextPageToken, setNextPageToken] = useState<string | null>(null);
   const [apiNotice, setApiNotice] = useState<string | null>(null);
   const [lastApiQuery, setLastApiQuery] = useState('');
   const [lastApiMode, setLastApiMode] = useState<YouTubeSearchMode>('all');
+  const [ytHealth, setYtHealth] = useState<ProviderHealthSnapshot>(() =>
+    apiProtection.getHealth('youtube_music')
+  );
+
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const debounceTimerRef = useRef<number | null>(null);
+  const lastCompletedKeyRef = useRef<string | null>(null);
+  const loadedPageTokensRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    return apiProtection.subscribe('youtube_music', setYtHealth);
+  }, []);
+
+  useEffect(() => {
+    if (ytHealth.cooldownRemainingMs <= 0) return;
+    const id = window.setInterval(() => {
+      setYtHealth(apiProtection.getHealth('youtube_music'));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [ytHealth.blockedUntil, ytHealth.cooldownRemainingMs]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+      activeAbortRef.current?.abort();
+    };
+  }, []);
 
   const normalizedQuery = query.trim().toLowerCase();
 
@@ -152,51 +189,179 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
     );
   }, [liveVideos, normalizedQuery, isUsingLiveApiResults, filter]);
 
-  const filterToMode = (f: SearchFilter): YouTubeSearchMode => {
+  const filterToMode = useCallback((f: SearchFilter): YouTubeSearchMode => {
     if (f === 'songs') return 'songs';
     if (f === 'videos') return 'videos';
     if (f === 'playlists') return 'playlists';
     return 'all';
-  };
+  }, []);
 
-  const runSearch = async (rawTerm: string, overrideFilter?: SearchFilter) => {
-    const term = rawTerm.trim();
-    setQuery(term);
-    if (!term) return;
-    onRecordSearch(term);
+  const runSearch = useCallback(
+    async (
+      rawTerm: string,
+      overrideFilter?: SearchFilter,
+      options?: { recordHistory?: boolean; forceRefresh?: boolean }
+    ) => {
+      const term = rawTerm.trim();
+      if (!term) return;
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
 
-    const effectiveFilter = overrideFilter ?? filter;
-    const mode = filterToMode(effectiveFilter);
+      const effectiveFilter = overrideFilter ?? filter;
+      const mode = filterToMode(effectiveFilter);
+      const dedupeKey = `${normalizeQueryKey(term)}|${mode}`;
 
-    setIsSearchingApi(true);
-    setApiNotice(null);
-    setLastApiQuery(term);
-    setLastApiMode(mode);
+      if (options?.recordHistory !== false) {
+        onRecordSearch(term);
+      }
+
+      // Prevent redundant duplicate search if identical query+mode already completed cleanly and not forcing refresh
+      if (
+        !options?.forceRefresh &&
+        lastCompletedKeyRef.current === dedupeKey &&
+        isUsingLiveApiResults &&
+        liveVideos.length > 0 &&
+        apiProtection.getCooldownRemainingMs('youtube_music') === 0
+      ) {
+        return;
+      }
+
+      // Respect global provider cooldown across screens before issuing any request
+      const cooldownRemaining = apiProtection.getCooldownRemainingMs('youtube_music');
+      if (cooldownRemaining > 0) {
+        try {
+          const cachedFallback = await fetchYouTubeMusicTracksPage(term, mode, 15);
+          if (cachedFallback.items.length > 0) {
+            setIsUsingLiveApiResults(true);
+            setLiveVideos(cachedFallback.items);
+            setNextPageToken(null);
+            setApiNotice(cachedFallback.notice);
+            return;
+          }
+        } catch {
+          // Fall through to friendly cooldown message
+        }
+        setApiNotice(formatFriendlyCooldownMessage('youtube_music', cooldownRemaining));
+        return;
+      }
+
+      activeAbortRef.current?.abort();
+      const controller = new AbortController();
+      activeAbortRef.current = controller;
+
+      setIsSearchingApi(true);
+      setApiNotice(null);
+      setLastApiQuery(term);
+      setLastApiMode(mode);
+      setNextPageToken(null);
+      loadedPageTokensRef.current.clear();
+
+      try {
+        const page = await fetchYouTubeMusicTracksPage(term, mode, 15, {
+          signal: controller.signal,
+          forceRefresh: options?.forceRefresh,
+        });
+        if (controller.signal.aborted) return;
+
+        setIsUsingLiveApiResults(true);
+        setLiveVideos(page.items);
+        setNextPageToken(page.nextPageToken);
+        lastCompletedKeyRef.current = dedupeKey;
+
+        if (page.notice) {
+          setApiNotice(page.notice);
+        } else if (page.items.length === 0) {
+          setApiNotice(
+            mode === 'playlists'
+              ? `No YouTube Music playlists found for "${term}".`
+              : `No YouTube Music results found for "${term}".`
+          );
+        }
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          return;
+        }
+        if (err instanceof YouTubeDiscoveryError && err.code === 'MISSING_KEY') {
+          setIsUsingLiveApiResults(false);
+          setLiveVideos(CURATED_YOUTUBE_DISCOVERY);
+          setApiNotice(
+            'Live YouTube Music search is paused because VITE_YOUTUBE_API_KEY is empty in .env. Add your YouTube Data API v3 key and restart the server.'
+          );
+        } else if (err instanceof YouTubeDiscoveryError && err.code === 'QUOTA_OR_BLOCKED') {
+          setApiNotice(err.message);
+        } else {
+          const msg = err instanceof Error ? err.message : 'Network error';
+          setApiNotice(msg);
+        }
+      } finally {
+        if (activeAbortRef.current === controller) {
+          setIsSearchingApi(false);
+        }
+      }
+    },
+    [filter, filterToMode, isUsingLiveApiResults, liveVideos.length, onRecordSearch]
+  );
+
+  // Smart 900ms debounce while typing (for queries >= 3 chars) with clean cancellation
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed || trimmed.length < 3) return;
+    if (
+      filter !== 'all' &&
+      filter !== 'songs' &&
+      filter !== 'videos' &&
+      filter !== 'playlists'
+    ) {
+      return;
+    }
+    const mode = filterToMode(filter);
+    const key = `${normalizeQueryKey(trimmed)}|${mode}`;
+    if (key === lastCompletedKeyRef.current && isUsingLiveApiResults) return;
+    if (apiProtection.getCooldownRemainingMs('youtube_music') > 0) return;
+
+    const timer = window.setTimeout(() => {
+      void runSearch(trimmed, filter, { recordHistory: false });
+    }, 900);
+    debounceTimerRef.current = timer;
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [query, filter, filterToMode, isUsingLiveApiResults, runSearch]);
+
+  const handleLoadMore = async () => {
+    if (!nextPageToken || isSearchingApi || isLoadingMore) return;
+    const tokenKey = `${normalizeQueryKey(lastApiQuery)}|${lastApiMode}|${nextPageToken}`;
+    if (loadedPageTokensRef.current.has(tokenKey)) return;
+
+    const cooldownRemaining = apiProtection.getCooldownRemainingMs('youtube_music');
+    if (cooldownRemaining > 0) {
+      setApiNotice(formatFriendlyCooldownMessage('youtube_music', cooldownRemaining));
+      return;
+    }
+
+    loadedPageTokensRef.current.add(tokenKey);
+    setIsLoadingMore(true);
 
     try {
-      const results = await fetchYouTubeMusicTracks(term, mode, 15);
-      setIsUsingLiveApiResults(true);
-      setLiveVideos(results);
-      if (results.length === 0) {
-        setApiNotice(
-          mode === 'playlists'
-            ? `No YouTube Music playlists found for "${term}".`
-            : `No YouTube Music results found for "${term}".`
-        );
-      }
+      const page = await fetchYouTubeMusicTracksPage(lastApiQuery, lastApiMode, 15, {
+        pageToken: nextPageToken,
+      });
+      setLiveVideos((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        const added = page.items.filter((item) => !seen.has(item.id));
+        return [...prev, ...added];
+      });
+      setNextPageToken(page.nextPageToken);
+      if (page.notice) setApiNotice(page.notice);
     } catch (err) {
-      setIsUsingLiveApiResults(false);
-      setLiveVideos(CURATED_YOUTUBE_DISCOVERY);
-      if (err instanceof YouTubeDiscoveryError && err.code === 'MISSING_KEY') {
-        setApiNotice(
-          'Live YouTube Music search is paused because VITE_YOUTUBE_API_KEY is empty in .env. Add your YouTube Data API v3 key and restart the server.'
-        );
-      } else {
-        const msg = err instanceof Error ? err.message : 'Network error';
-        setApiNotice(`YouTube Music API error: ${msg}`);
-      }
+      loadedPageTokensRef.current.delete(tokenKey);
+      const msg = err instanceof Error ? err.message : 'Unable to load more results right now.';
+      setApiNotice(msg);
     } finally {
-      setIsSearchingApi(false);
+      setIsLoadingMore(false);
     }
   };
 
@@ -209,15 +374,15 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
         nextFilter === 'videos' ||
         nextFilter === 'playlists' ||
         nextFilter === 'all') &&
-      (nextMode !== lastApiMode || query.trim() !== lastApiQuery)
+      (nextMode !== lastApiMode || normalizeQueryKey(query) !== normalizeQueryKey(lastApiQuery))
     ) {
-      void runSearch(query, nextFilter);
+      void runSearch(query, nextFilter, { recordHistory: false });
     }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    void runSearch(query);
+    void runSearch(query, filter, { recordHistory: true });
   };
 
   const showYouTubeSection =
@@ -356,13 +521,17 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
         </div>
       )}
 
-      {apiNotice && (
+      {(apiNotice || ytHealth.cooldownRemainingMs > 0) && (
         <div
           role="status"
-          className="rounded-2xl border border-white/12 px-4 py-3 text-xs sm:text-sm text-zinc-200 flex flex-wrap items-center justify-between gap-3"
+          className="rounded-2xl border border-amber-400/20 bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-100 flex flex-wrap items-center justify-between gap-3"
           style={glass}
         >
-          <span>{apiNotice}</span>
+          <span>
+            {ytHealth.cooldownRemainingMs > 0
+              ? formatFriendlyCooldownMessage('youtube_music', ytHealth.cooldownRemainingMs)
+              : apiNotice}
+          </span>
           {normalizedQuery && (
             <a
               href={`https://music.youtube.com/search?q=${encodeURIComponent(query.trim())}`}
@@ -410,69 +579,83 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
           {matchingVideos.length === 0 ? (
             <p className="text-sm text-zinc-400">No YouTube Music results match "{query}".</p>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              {matchingVideos.map((video) => {
-                const isActive = currentSongId === video.id;
-                return (
-                  <div
-                    key={video.id}
-                    className={`flex items-center gap-2 p-2.5 rounded-2xl border transition-colors ${
-                      isActive
-                        ? `${accent.border} bg-white/[0.08]`
-                        : 'border-white/8 hover:bg-white/[0.06]'
-                    }`}
-                    style={glass}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onPlayYouTubeResult(video, matchingVideos)}
-                      aria-label={`Play ${video.title} by ${video.channelTitle}`}
-                      className="flex items-center gap-3.5 flex-1 min-w-0 text-left group rounded-xl p-0.5"
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {matchingVideos.map((video) => {
+                  const isActive = currentSongId === video.id;
+                  return (
+                    <div
+                      key={video.id}
+                      className={`flex items-center gap-2 p-2.5 rounded-2xl border transition-colors ${
+                        isActive
+                          ? `${accent.border} bg-white/[0.08]`
+                          : 'border-white/8 hover:bg-white/[0.06]'
+                      }`}
+                      style={glass}
                     >
-                      <div className="relative w-16 h-16 sm:w-18 sm:h-18 rounded-xl overflow-hidden border border-white/10 shrink-0 bg-zinc-900">
-                        <img
-                          src={video.thumbnail}
-                          alt={video.title}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
-                        <div className="absolute inset-0 bg-black/35 group-hover:bg-black/50 flex items-center justify-center transition-colors">
-                          {isActive ? (
-                            <Volume2 className={`w-5 h-5 ${accent.text}`} />
-                          ) : video.category === 'Playlist' ? (
-                            <ListMusic className="w-5 h-5 text-white" />
-                          ) : video.category === 'Song' ? (
-                            <Play className="w-5 h-5 text-white fill-current" />
-                          ) : (
-                            <Video className="w-5 h-5 text-white" />
-                          )}
+                      <button
+                        type="button"
+                        onClick={() => onPlayYouTubeResult(video, matchingVideos)}
+                        aria-label={`Play ${video.title} by ${video.channelTitle}`}
+                        className="flex items-center gap-3.5 flex-1 min-w-0 text-left group rounded-xl p-0.5"
+                      >
+                        <div className="relative w-16 h-16 sm:w-18 sm:h-18 rounded-xl overflow-hidden border border-white/10 shrink-0 bg-zinc-900">
+                          <img
+                            src={video.thumbnail}
+                            alt={video.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                          <div className="absolute inset-0 bg-black/35 group-hover:bg-black/50 flex items-center justify-center transition-colors">
+                            {isActive ? (
+                              <Volume2 className={`w-5 h-5 ${accent.text}`} />
+                            ) : video.category === 'Playlist' ? (
+                              <ListMusic className="w-5 h-5 text-white" />
+                            ) : video.category === 'Song' ? (
+                              <Play className="w-5 h-5 text-white fill-current" />
+                            ) : (
+                              <Video className="w-5 h-5 text-white" />
+                            )}
+                          </div>
                         </div>
-                      </div>
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <p
-                          className={`text-sm font-medium line-clamp-2 ${
-                            isActive ? accent.text : 'text-white'
-                          }`}
-                        >
-                          {video.title}
-                        </p>
-                        <p className="text-xs text-zinc-400 truncate">
-                          {video.channelTitle} · {video.category} · {video.durationLabel}
-                        </p>
-                      </div>
-                    </button>
-                    <a
-                      href={getYouTubeMusicExternalUrl(video)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={`Open ${video.title} on YouTube Music`}
-                      className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-zinc-400 hover:text-white hover:bg-white/10 shrink-0"
-                    >
-                      <ExternalLink className="w-4 h-4" />
-                    </a>
-                  </div>
-                );
-              })}
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <p
+                            className={`text-sm font-medium line-clamp-2 ${
+                              isActive ? accent.text : 'text-white'
+                            }`}
+                          >
+                            {video.title}
+                          </p>
+                          <p className="text-xs text-zinc-400 truncate">
+                            {video.channelTitle} · {video.category} · {video.durationLabel}
+                          </p>
+                        </div>
+                      </button>
+                      <a
+                        href={getYouTubeMusicExternalUrl(video)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Open ${video.title} on YouTube Music`}
+                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-zinc-400 hover:text-white hover:bg-white/10 shrink-0"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                      </a>
+                    </div>
+                  );
+                })}
+              </div>
+              {isUsingLiveApiResults && nextPageToken && ytHealth.cooldownRemainingMs === 0 && (
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    disabled={isLoadingMore || isSearchingApi}
+                    onClick={() => void handleLoadMore()}
+                    className="min-h-[40px] px-5 rounded-full border border-white/12 bg-white/[0.06] hover:bg-white/12 disabled:opacity-50 text-xs font-medium text-zinc-200 transition-colors"
+                  >
+                    {isLoadingMore ? 'Loading more...' : 'Load More Results'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </section>
