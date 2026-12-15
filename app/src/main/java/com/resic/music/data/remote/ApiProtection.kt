@@ -747,7 +747,7 @@ private class ProviderGuard(
         }
 
         return if (!flightKey.isNullOrBlank()) {
-            runSingleFlight(flightKey, runner)
+            runSingleFlight<T?>(flightKey, runner)
         } else {
             runner()
         }
