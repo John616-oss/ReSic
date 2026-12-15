@@ -3,8 +3,13 @@ package com.resic.music.presentation.navigation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -14,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -28,6 +34,7 @@ import com.resic.music.presentation.player.NowPlayingScreen
 import com.resic.music.presentation.player.PlayerViewModel
 import com.resic.music.presentation.search.SearchScreen
 import com.resic.music.presentation.settings.SettingsScreen
+import com.resic.music.presentation.settings.SettingsSection
 
 @Composable
 fun ReSicRootShell(playerViewModel: PlayerViewModel = hiltViewModel()) {
@@ -35,8 +42,20 @@ fun ReSicRootShell(playerViewModel: PlayerViewModel = hiltViewModel()) {
     var activeTab by remember { mutableStateOf(BottomTab.HOME) }
     var showNowPlaying by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var settingsSection by remember { mutableStateOf(SettingsSection.AUDIO) }
 
     val playback by playerViewModel.playbackState.collectAsState()
+    val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomClearance = navBarInset + if (playback.currentSong != null) 156.dp else 96.dp
+
+    val navigateToTab: (BottomTab) -> Unit = { tab ->
+        activeTab = tab
+        navController.navigate(tab.route) {
+            popUpTo(navController.graph.startDestinationId) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -44,7 +63,14 @@ fun ReSicRootShell(playerViewModel: PlayerViewModel = hiltViewModel()) {
             .background(MaterialTheme.colorScheme.background)
     ) {
         if (showSettings) {
-            SettingsScreen(onBack = { showSettings = false })
+            SettingsScreen(
+                initialSection = settingsSection,
+                onBack = { showSettings = false },
+                onOpenLocalScanner = {
+                    showSettings = false
+                    navigateToTab(BottomTab.LOCAL)
+                }
+            )
         } else {
             NavHost(
                 navController = navController,
@@ -53,29 +79,28 @@ fun ReSicRootShell(playerViewModel: PlayerViewModel = hiltViewModel()) {
             ) {
                 composable(BottomTab.HOME.route) {
                     HomeScreen(
-                        onOpenSettings = { showSettings = true },
-                        onOpenEqualizer = { showSettings = true },
-                        onNavigateLocal = {
-                            activeTab = BottomTab.LOCAL
-                            navController.navigate(BottomTab.LOCAL.route) {
-                                popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
+                        bottomClearance = bottomClearance,
+                        onOpenSettings = {
+                            settingsSection = SettingsSection.APPEARANCE
+                            showSettings = true
                         },
-                        onNavigateSearch = {
-                            activeTab = BottomTab.SEARCH
-                            navController.navigate(BottomTab.SEARCH.route) {
-                                popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        }
+                        onOpenEqualizer = {
+                            settingsSection = SettingsSection.AUDIO
+                            showSettings = true
+                        },
+                        onNavigateLocal = { navigateToTab(BottomTab.LOCAL) },
+                        onNavigateSearch = { navigateToTab(BottomTab.SEARCH) }
                     )
                 }
-                composable(BottomTab.LIBRARY.route) { LibraryScreen() }
-                composable(BottomTab.LOCAL.route) { LocalMusicScreen() }
-                composable(BottomTab.SEARCH.route) { SearchScreen() }
+                composable(BottomTab.LIBRARY.route) {
+                    LibraryScreen(bottomClearance = bottomClearance)
+                }
+                composable(BottomTab.LOCAL.route) {
+                    LocalMusicScreen(bottomClearance = bottomClearance)
+                }
+                composable(BottomTab.SEARCH.route) {
+                    SearchScreen(bottomClearance = bottomClearance)
+                }
             }
 
             Column(
@@ -96,22 +121,26 @@ fun ReSicRootShell(playerViewModel: PlayerViewModel = hiltViewModel()) {
                     onExpand = { showNowPlaying = true }
                 )
 
+                if (playback.currentSong != null) {
+                    Spacer(Modifier.height(4.dp))
+                }
+
                 FloatingBottomNav(
                     activeTab = activeTab,
-                    onSelectTab = { tab ->
-                        activeTab = tab
-                        navController.navigate(tab.route) {
-                            popUpTo(navController.graph.startDestinationId) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    }
+                    onSelectTab = navigateToTab
                 )
             }
         }
 
         if (showNowPlaying && playback.currentSong != null) {
-            NowPlayingScreen(onClose = { showNowPlaying = false })
+            NowPlayingScreen(
+                onClose = { showNowPlaying = false },
+                onOpenEqualizer = {
+                    showNowPlaying = false
+                    settingsSection = SettingsSection.AUDIO
+                    showSettings = true
+                }
+            )
         }
     }
 }

@@ -1,6 +1,7 @@
 package com.resic.music.presentation.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,21 +23,24 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,7 +52,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -61,13 +67,19 @@ import com.resic.music.domain.model.Song
 import com.resic.music.domain.repository.DiscoveryRepository
 import com.resic.music.domain.repository.MusicRepository
 import com.resic.music.presentation.components.ArtworkImage
+import com.resic.music.presentation.components.ReSicAccentPillButton
+import com.resic.music.presentation.components.ReSicGlassPillButton
 import com.resic.music.presentation.components.ReSicLogoHeader
+import com.resic.music.presentation.components.ReSicPlaylistDetailDialog
 import com.resic.music.presentation.search.YouTubeMusicPlayerSheet
-import com.resic.music.presentation.theme.glassPanel
+import com.resic.music.presentation.theme.MonoTextStyle
+import com.resic.music.presentation.theme.ReSicThemeTokens
+import com.resic.music.presentation.theme.adaptiveGlassCard
 import com.resic.music.service.PlaybackController
 import com.resic.music.utils.TimeFormatter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -243,6 +255,15 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    fun observePlaylistSongs(playlistId: Long): Flow<List<Song>> =
+        musicRepository.observePlaylistSongs(playlistId)
+
+    fun removeSongFromPlaylist(playlistId: Long, songId: Long) {
+        viewModelScope.launch {
+            musicRepository.removeSongFromPlaylist(playlistId, songId)
+        }
+    }
+
     fun playLocalSong(song: Song, queue: List<Song>) {
         val localQueue = queue.filter { !it.contentUri.startsWith("youtube://") }
         val idx = localQueue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
@@ -275,6 +296,7 @@ private fun Song.toOnlineVideoItemOrNull(): OnlineVideoItem? {
 
 @Composable
 fun HomeScreen(
+    bottomClearance: Dp = 156.dp,
     onOpenSettings: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onNavigateLocal: () -> Unit = {},
@@ -282,21 +304,40 @@ fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
+    val accent = ReSicThemeTokens.accent
     var activeOnlineQueue by remember { mutableStateOf<List<OnlineVideoItem>>(emptyList()) }
     var activeOnlineIndex by remember { mutableStateOf<Int?>(null) }
+    var carouselIdx by remember { mutableIntStateOf(0) }
+    var inspectedPlaylist by remember { mutableStateOf<Playlist?>(null) }
+
+    val activeFeatured = if (state.featuredSongs.isNotEmpty()) {
+        state.featuredSongs[carouselIdx % state.featuredSongs.size]
+    } else null
+    val continueSong = state.recentlyPlayed.firstOrNull()
+    val topOnlinePick = state.recommendedOnline.firstOrNull()
+
+    val popularArtists = remember(state.allSongs) {
+        state.allSongs.groupBy { it.artist }.entries.take(6).map { (artist, tracks) ->
+            Triple(artist, tracks.first(), tracks)
+        }
+    }
+    val popularAlbums = remember(state.allSongs) {
+        state.allSongs.groupBy { it.album }.entries.take(6).map { (album, tracks) ->
+            Triple(album, tracks.first(), tracks)
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = 170.dp, top = 12.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomClearance),
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
+        // Top Header
         item {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -304,180 +345,498 @@ fun HomeScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     IconButton(
                         onClick = onOpenEqualizer,
-                        modifier = Modifier.glassPanel(CircleShape, 0.08f)
+                        modifier = Modifier
+                            .size(44.dp)
+                            .adaptiveGlassCard(shape = CircleShape)
                     ) {
-                        Icon(Icons.Rounded.Tune, contentDescription = "Audio Equalizer", tint = Color.White)
+                        Icon(
+                            Icons.Rounded.Tune,
+                            contentDescription = "Audio Equalizer",
+                            tint = Color(0xFFD4D4D8),
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                     IconButton(
                         onClick = onOpenSettings,
-                        modifier = Modifier.glassPanel(CircleShape, 0.08f)
+                        modifier = Modifier
+                            .size(44.dp)
+                            .adaptiveGlassCard(shape = CircleShape)
                     ) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = Color.White)
+                        Icon(
+                            Icons.Rounded.Settings,
+                            contentDescription = "Settings",
+                            tint = Color(0xFFD4D4D8),
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
         }
 
-        val continueSong = state.recentlyPlayed.firstOrNull()
-        val topOnlinePick = state.recommendedOnline.firstOrNull()
-
-        if (state.featuredSongs.isNotEmpty()) {
-            item {
-                Text(
-                    text = if (state.recentlyPlayed.isNotEmpty()) "Continue Listening" else "Local Library",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 20.dp)
-                )
-                Spacer(Modifier.height(12.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    items(state.featuredSongs, key = { it.id }) { song ->
-                        val onlineItem = song.toOnlineVideoItemOrNull()
+        // Featured Hero Card + Continue Listening Card (matching Web split layout stacked cleanly for mobile)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                when {
+                    activeFeatured != null -> {
+                        val onlineFeatured = activeFeatured.toOnlineVideoItemOrNull()
+                        val formatLabel = activeFeatured.mimeType.substringAfter('/').uppercase().ifBlank { "AUDIO" }
                         Box(
                             modifier = Modifier
-                                .width(290.dp)
-                                .height(220.dp)
+                                .fillMaxWidth()
+                                .height(264.dp)
                                 .clip(RoundedCornerShape(24.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(24.dp))
                                 .clickable {
-                                    if (onlineItem != null) {
-                                        activeOnlineQueue = listOf(onlineItem)
+                                    if (onlineFeatured != null) {
+                                        activeOnlineQueue = listOf(onlineFeatured)
                                         activeOnlineIndex = 0
                                     } else {
-                                        viewModel.playLocalSong(song, state.allSongs)
+                                        viewModel.playLocalSong(activeFeatured, state.allSongs)
                                     }
                                 }
                         ) {
-                            if (onlineItem != null && !song.artworkUri.isNullOrBlank()) {
+                            if (onlineFeatured != null && !activeFeatured.artworkUri.isNullOrBlank()) {
                                 AsyncImage(
-                                    model = song.artworkUri,
-                                    contentDescription = song.title,
+                                    model = activeFeatured.artworkUri,
+                                    contentDescription = activeFeatured.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else {
                                 ArtworkImage(
-                                    artworkUri = song.artworkUri,
-                                    contentDescription = song.album,
+                                    artworkUri = activeFeatured.artworkUri,
+                                    contentDescription = activeFeatured.album,
+                                    shape = RoundedCornerShape(24.dp),
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
+
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .background(
                                         Brush.verticalGradient(
-                                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
+                                            listOf(
+                                                Color.Black.copy(alpha = 0.15f),
+                                                Color.Black.copy(alpha = 0.58f),
+                                                Color.Black
+                                            )
+                                        )
+                                    )
+                            )
+
+                            if (state.featuredSongs.size > 1) {
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(14.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.55f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.15f), CircleShape)
+                                            .clickable {
+                                                val safeIdx = carouselIdx % state.featuredSongs.size
+                                                carouselIdx = (safeIdx - 1 + state.featuredSongs.size) % state.featuredSongs.size
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.ChevronLeft,
+                                            contentDescription = "Previous featured track",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.55f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.15f), CircleShape)
+                                            .clickable {
+                                                val safeIdx = carouselIdx % state.featuredSongs.size
+                                                carouselIdx = (safeIdx + 1) % state.featuredSongs.size
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.ChevronRight,
+                                            contentDescription = "Next featured track",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (onlineFeatured != null) {
+                                        "YouTube Music · Ready to Stream"
+                                    } else {
+                                        "Local Library · $formatLabel · ${activeFeatured.album}"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFFD4D4D8),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = activeFeatured.title,
+                                    style = MaterialTheme.typography.headlineLarge,
+                                    color = Color.White,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${activeFeatured.artist} · ${activeFeatured.genre}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color(0xFFD4D4D8),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                ReSicAccentPillButton(
+                                    text = "Continue Listening",
+                                    icon = Icons.Rounded.PlayArrow,
+                                    onClick = {
+                                        if (onlineFeatured != null) {
+                                            activeOnlineQueue = listOf(onlineFeatured)
+                                            activeOnlineIndex = 0
+                                        } else {
+                                            viewModel.playLocalSong(activeFeatured, state.allSongs)
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    topOnlinePick != null -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(256.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(24.dp))
+                                .clickable {
+                                    activeOnlineQueue = state.recommendedOnline
+                                    activeOnlineIndex = 0
+                                }
+                        ) {
+                            AsyncImage(
+                                model = topOnlinePick.thumbnailUrl,
+                                contentDescription = topOnlinePick.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color.Black.copy(alpha = 0.2f),
+                                                Color.Black.copy(alpha = 0.62f),
+                                                Color.Black
+                                            )
                                         )
                                     )
                             )
                             Column(
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
-                                    .padding(16.dp)
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = song.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = "Online Pick · YouTube Music",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFFD4D4D8)
                                 )
-                                Text(
-                                    text = if (onlineItem != null) "${song.artist} · YouTube Music" else "${song.artist} · ${song.album}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color(0xFFD4D4D8),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                Button(onClick = {
-                                    if (onlineItem != null) {
-                                        activeOnlineQueue = listOf(onlineItem)
-                                        activeOnlineIndex = 0
-                                    } else {
-                                        viewModel.playLocalSong(song, state.allSongs)
-                                    }
-                                }) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (continueSong != null) "Resume Track" else "Play Track")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .glassPanel(RoundedCornerShape(24.dp), 0.08f)
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "Continue Listening",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White
-                    )
-                    if (topOnlinePick != null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            AsyncImage(
-                                model = topOnlinePick.thumbnailUrl,
-                                contentDescription = topOnlinePick.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(14.dp))
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = topOnlinePick.title,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.headlineLarge,
                                     color = Color.White,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${topOnlinePick.channelTitle} · YouTube Music",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFFA1A1AA),
+                                    text = topOnlinePick.channelTitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color(0xFFD4D4D8),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                Spacer(Modifier.height(4.dp))
+                                ReSicAccentPillButton(
+                                    text = "Play Online Pick",
+                                    icon = Icons.Rounded.PlayArrow,
+                                    onClick = {
+                                        activeOnlineQueue = state.recommendedOnline
+                                        activeOnlineIndex = 0
+                                    }
+                                )
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(onClick = {
-                                activeOnlineQueue = state.recommendedOnline
-                                activeOnlineIndex = 0
-                            }) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Play Online Pick")
-                            }
-                            OutlinedButton(onClick = onNavigateLocal) {
-                                Text("Import Local")
+                    }
+
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(256.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            accent.softBg,
+                                            Color(0xFF101018),
+                                            Color.Black
+                                        )
+                                    )
+                                )
+                                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(24.dp))
+                                .padding(20.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.align(Alignment.BottomStart),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "ReSic Audio Studio",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFFD4D4D8)
+                                )
+                                Text(
+                                    text = "Your Music Starts Here",
+                                    style = MaterialTheme.typography.headlineLarge,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "Stream songs from YouTube Music or import your local audio files when ready.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFFD4D4D8)
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    ReSicAccentPillButton(
+                                        text = "Search Music",
+                                        icon = Icons.Rounded.Search,
+                                        onClick = onNavigateSearch
+                                    )
+                                    ReSicGlassPillButton(
+                                        text = "Import Local",
+                                        icon = Icons.Rounded.FolderOpen,
+                                        onClick = onNavigateLocal
+                                    )
+                                }
                             }
                         }
-                    } else {
-                        Text(
-                            text = "No local music imported yet. Stream a song on YouTube Music or scan device audio files when ready.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFA1A1AA)
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(onClick = onNavigateSearch) {
-                                Text("Search Music")
+                    }
+                }
+
+                // Dedicated Continue Listening Card (mirrors Web's side panel)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .adaptiveGlassCard(shape = RoundedCornerShape(24.dp), elevated = true)
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    when {
+                        continueSong != null -> {
+                            val onlineContinue = continueSong.toOnlineVideoItemOrNull()
+                            val formatLabel = continueSong.mimeType.substringAfter('/').uppercase().ifBlank { "AUDIO" }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Continue Listening",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color(0xFFE4E4E7)
+                                )
+                                Text(
+                                    text = TimeFormatter.formatMs(continueSong.durationMs),
+                                    style = MonoTextStyle.copy(fontSize = 12.sp),
+                                    color = Color(0xFFA1A1AA)
+                                )
                             }
-                            OutlinedButton(onClick = onNavigateLocal) {
-                                Text("Import Local")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                ArtworkImage(
+                                    artworkUri = continueSong.artworkUri,
+                                    contentDescription = continueSong.album,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.size(68.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = continueSong.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = continueSong.artist,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFFA1A1AA),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (onlineContinue != null) "YouTube Music" else "${continueSong.album} · $formatLabel",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF71717A),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                ReSicGlassPillButton(
+                                    text = "Resume Track",
+                                    icon = Icons.Rounded.PlayArrow,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        if (onlineContinue != null) {
+                                            activeOnlineQueue = listOf(onlineContinue)
+                                            activeOnlineIndex = 0
+                                        } else {
+                                            viewModel.playLocalSong(continueSong, state.recentlyPlayed)
+                                        }
+                                    }
+                                )
+                                ReSicGlassPillButton(
+                                    text = "Local Files",
+                                    shape = RoundedCornerShape(12.dp),
+                                    onClick = onNavigateLocal
+                                )
+                            }
+                        }
+
+                        topOnlinePick != null -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Continue Listening",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color(0xFFE4E4E7)
+                                )
+                                Text(
+                                    text = "YT Music",
+                                    style = MonoTextStyle.copy(fontSize = 11.sp),
+                                    color = Color(0xFFA1A1AA)
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                AsyncImage(
+                                    model = topOnlinePick.thumbnailUrl,
+                                    contentDescription = topOnlinePick.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(68.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(16.dp))
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = topOnlinePick.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = topOnlinePick.channelTitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFFA1A1AA),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "YouTube Music · Online Pick",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF71717A)
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                ReSicGlassPillButton(
+                                    text = "Play Online",
+                                    icon = Icons.Rounded.PlayArrow,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        activeOnlineQueue = state.recommendedOnline
+                                        activeOnlineIndex = 0
+                                    }
+                                )
+                                ReSicGlassPillButton(
+                                    text = "Import Local",
+                                    shape = RoundedCornerShape(12.dp),
+                                    onClick = onNavigateLocal
+                                )
+                            }
+                        }
+
+                        else -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Continue Listening",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color(0xFFE4E4E7)
+                                )
+                                Text(
+                                    text = "Nothing played yet",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "No local music has been imported yet. Play a track on YouTube Music or import your local audio files.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFFA1A1AA)
+                                )
+                            }
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                ReSicGlassPillButton(
+                                    text = "Search Music",
+                                    icon = Icons.Rounded.Search,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f),
+                                    onClick = onNavigateSearch
+                                )
+                                ReSicGlassPillButton(
+                                    text = "Import Local",
+                                    shape = RoundedCornerShape(12.dp),
+                                    onClick = onNavigateLocal
+                                )
                             }
                         }
                     }
@@ -485,38 +844,64 @@ fun HomeScreen(
             }
         }
 
+        // Recently Played Section
         item {
-            Text(
-                text = "Recently Played",
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-                modifier = Modifier.padding(horizontal = 20.dp)
-            )
-            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Recently Played",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White
+                )
+                Text(
+                    text = "${state.recentlyPlayed.size} ${if (state.recentlyPlayed.size == 1) "track" else "tracks"}",
+                    style = MonoTextStyle.copy(fontSize = 12.sp),
+                    color = Color(0xFF71717A)
+                )
+            }
+            Spacer(Modifier.height(12.dp))
             if (state.recentlyPlayed.isEmpty()) {
-                Box(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .glassPanel()
-                        .padding(20.dp)
+                        .adaptiveGlassCard(shape = RoundedCornerShape(18.dp))
+                        .padding(18.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "No tracks played yet. Play any YouTube Music song or imported local file to build Recently Played.",
-                        color = Color(0xFFA1A1AA)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "No recently played tracks yet",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Any YouTube Music song or imported local track you play will appear here automatically.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFA1A1AA)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    ReSicGlassPillButton(
+                        text = "Find Music",
+                        onClick = onNavigateSearch,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                     )
                 }
             } else {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(state.recentlyPlayed, key = { it.id }) { song ->
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(state.recentlyPlayed.take(8), key = { it.id }) { song ->
                         val onlineItem = song.toOnlineVideoItemOrNull()
                         Column(
                             modifier = Modifier
-                                .width(140.dp)
-                                .glassPanel(RoundedCornerShape(20.dp), 0.06f)
+                                .width(148.dp)
+                                .adaptiveGlassCard(shape = RoundedCornerShape(18.dp))
                                 .clickable {
                                     if (onlineItem != null) {
                                         val ytList = state.recentlyPlayed.mapNotNull { it.toOnlineVideoItemOrNull() }
@@ -529,25 +914,13 @@ fun HomeScreen(
                                 }
                                 .padding(10.dp)
                         ) {
-                            if (onlineItem != null && !song.artworkUri.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = song.artworkUri,
-                                    contentDescription = song.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(120.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                )
-                            } else {
-                                ArtworkImage(
-                                    artworkUri = song.artworkUri,
-                                    contentDescription = song.album,
-                                    modifier = Modifier
-                                        .size(120.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
+                            ArtworkImage(
+                                artworkUri = song.artworkUri,
+                                contentDescription = song.album,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.size(128.dp)
+                            )
+                            Spacer(Modifier.height(10.dp))
                             Text(
                                 text = song.title,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -558,7 +931,7 @@ fun HomeScreen(
                             )
                             Text(
                                 text = if (onlineItem != null) "${song.artist} · YT Music" else "${song.artist} · ${TimeFormatter.formatMs(song.durationMs)}",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = Color(0xFFA1A1AA),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -569,12 +942,10 @@ fun HomeScreen(
             }
         }
 
-        // Online Recommended Music Section
+        // Recommended Music (Online YouTube Music)
         item {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -586,19 +957,20 @@ fun HomeScreen(
                     )
                     Text(
                         text = state.recommendationLabel,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFA1A1AA),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(
-                    onClick = { viewModel.refreshOnlineRecommendations(force = true) },
+                Spacer(Modifier.width(10.dp))
+                ReSicGlassPillButton(
+                    text = "Refresh",
+                    icon = Icons.Rounded.Refresh,
                     enabled = !state.isLoadingRecommendations,
-                    modifier = Modifier.glassPanel(CircleShape, 0.08f)
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh recommendations", tint = Color.White)
-                }
+                    onClick = { viewModel.refreshOnlineRecommendations(force = true) },
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                )
             }
         }
 
@@ -607,34 +979,61 @@ fun HomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF272016))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0x1AF59E0B))
+                        .border(1.dp, Color(0x33FBBF24), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
                         text = notice,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFFDE68A),
                         modifier = Modifier.weight(1f)
                     )
-                    Spacer(Modifier.width(8.dp))
-                    OutlinedButton(onClick = { viewModel.refreshOnlineRecommendations(force = true) }) {
-                        Text("Retry")
-                    }
+                    Spacer(Modifier.width(10.dp))
+                    ReSicGlassPillButton(
+                        text = "Retry",
+                        onClick = { viewModel.refreshOnlineRecommendations(force = true) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    )
                 }
             }
         }
 
         if (state.isLoadingRecommendations && state.recommendedOnline.isEmpty()) {
-            item {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(24.dp),
-                    contentAlignment = Alignment.Center
+            items(4) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .adaptiveGlassCard(shape = RoundedCornerShape(16.dp))
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CircularProgressIndicator()
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.65f)
+                                .height(12.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.45f)
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(Color.White.copy(alpha = 0.05f))
+                        )
+                    }
                 }
             }
         } else if (state.recommendedOnline.isEmpty()) {
@@ -642,19 +1041,34 @@ fun HomeScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .glassPanel()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .adaptiveGlassCard(shape = RoundedCornerShape(18.dp))
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Online recommendations paused", color = Color.White, fontWeight = FontWeight.Medium)
-                    Text(
-                        "Connect to the internet or configure YOUTUBE_API_KEY to load personalized online picks.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFA1A1AA)
-                    )
-                    OutlinedButton(onClick = { viewModel.refreshOnlineRecommendations(force = true) }) {
-                        Text("Retry")
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Online recommendations paused",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Connect to the internet or search YouTube Music to build your personalized picks.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFA1A1AA)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ReSicGlassPillButton(
+                            text = "Retry",
+                            onClick = { viewModel.refreshOnlineRecommendations(force = true) },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                        ReSicAccentPillButton(
+                            text = "Search Music",
+                            icon = Icons.Rounded.Search,
+                            onClick = onNavigateSearch,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                        )
                     }
                 }
             }
@@ -663,64 +1077,220 @@ fun HomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .glassPanel(RoundedCornerShape(16.dp), 0.06f)
+                        .adaptiveGlassCard(shape = RoundedCornerShape(16.dp))
                         .clickable {
                             activeOnlineQueue = state.recommendedOnline
                             activeOnlineIndex = idx
                         }
-                        .padding(10.dp),
+                        .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     AsyncImage(
                         model = video.thumbnailUrl,
                         contentDescription = video.title,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp))
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
                     )
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(video.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${video.channelTitle} · YouTube Music", color = Color(0xFFA1A1AA), style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            text = video.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${video.channelTitle} · YouTube Music",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFA1A1AA),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Icon(Icons.Rounded.PlayCircle, contentDescription = "Play recommended", tint = Color.White)
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        Icons.Rounded.PlayArrow,
+                        contentDescription = "Play recommended",
+                        tint = Color(0xFFD4D4D8),
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }
 
+        // Popular Artists & Albums (when local songs exist, matching Web)
+        if (popularArtists.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Popular Artists",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White
+                )
+                Spacer(Modifier.height(12.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(popularArtists, key = { it.first }) { (artist, leadSong, tracks) ->
+                        Column(
+                            modifier = Modifier
+                                .width(128.dp)
+                                .adaptiveGlassCard(shape = RoundedCornerShape(18.dp))
+                                .clickable { viewModel.playLocalSong(leadSong, tracks) }
+                                .padding(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            ArtworkImage(
+                                artworkUri = leadSong.artworkUri,
+                                contentDescription = artist,
+                                shape = CircleShape,
+                                modifier = Modifier.size(64.dp)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = artist,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${tracks.size} tracks",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFA1A1AA)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (popularAlbums.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Popular Albums",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White
+                )
+                Spacer(Modifier.height(12.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(popularAlbums, key = { it.first }) { (album, leadSong, tracks) ->
+                        Column(
+                            modifier = Modifier
+                                .width(148.dp)
+                                .adaptiveGlassCard(shape = RoundedCornerShape(18.dp))
+                                .clickable { viewModel.playLocalSong(leadSong, tracks) }
+                                .padding(10.dp)
+                        ) {
+                            ArtworkImage(
+                                artworkUri = leadSong.artworkUri,
+                                contentDescription = album,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.size(128.dp)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = album,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = leadSong.artist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFA1A1AA),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Your Playlists
         item {
-            Text(
-                text = "Your Playlists",
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-                modifier = Modifier.padding(horizontal = 20.dp)
-            )
-            Spacer(Modifier.height(10.dp))
-            Column(
-                modifier = Modifier.padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (state.playlists.isEmpty()) {
+                Text(
+                    text = "Your Playlists",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White
+                )
+                Text(
+                    text = "${state.playlists.size} ${if (state.playlists.size == 1) "playlist" else "playlists"}",
+                    style = MonoTextStyle.copy(fontSize = 12.sp),
+                    color = Color(0xFF71717A)
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            if (state.playlists.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .adaptiveGlassCard(shape = RoundedCornerShape(18.dp))
+                        .padding(18.dp)
+                ) {
                     Text(
-                        text = "No playlists yet. Create one in Library.",
+                        text = "No playlists yet. Create one in Library once you add or play songs.",
+                        style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFA1A1AA)
                     )
-                } else {
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     state.playlists.forEach { playlist ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .glassPanel(RoundedCornerShape(18.dp), 0.06f)
+                                .adaptiveGlassCard(shape = RoundedCornerShape(18.dp))
+                                .clickable { inspectedPlaylist = playlist }
                                 .padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White.copy(alpha = 0.05f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Album,
+                                    contentDescription = null,
+                                    tint = Color(0xFFA1A1AA),
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(playlist.name, color = Color.White, fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    "${playlist.songCount} songs · ${playlist.description.ifBlank { "Custom playlist" }}",
+                                    text = playlist.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = playlist.description.ifBlank { "Custom playlist" },
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = Color(0xFFA1A1AA),
-                                    style = MaterialTheme.typography.labelSmall
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${playlist.songCount} songs",
+                                    style = MonoTextStyle.copy(fontSize = 11.sp),
+                                    color = Color(0xFF71717A)
                                 )
                             }
                         }
@@ -728,6 +1298,24 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    inspectedPlaylist?.let { playlist ->
+        val plSongs by remember(playlist.id) {
+            viewModel.observePlaylistSongs(playlist.id)
+        }.collectAsState(initial = emptyList())
+        ReSicPlaylistDetailDialog(
+            playlist = playlist,
+            songs = plSongs,
+            onClose = { inspectedPlaylist = null },
+            onPlaySong = { song, queue ->
+                viewModel.playLocalSong(song, queue)
+                inspectedPlaylist = null
+            },
+            onRemoveSong = { songId ->
+                viewModel.removeSongFromPlaylist(playlist.id, songId)
+            }
+        )
     }
 
     val openIdx = activeOnlineIndex
