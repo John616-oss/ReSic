@@ -49,7 +49,6 @@
 
 ## Screenshots
 
-> Add real screenshots of the app to `assets/screenshots/`, then replace the filenames below with the images you upload.
 <h2 align="center">🎧 ReSic Player Experience</h2>
 
 <p align="center">
@@ -59,7 +58,7 @@
 <table>
   <tr>
     <td align="center">
-      <strong>Dynamic</strong><br/>
+      <strong>Fullscreen</strong><br/>
       <img src="src/resic-player-dynamic.jpg" width="100%" alt="ReSic Dynamic Player"/>
     </td>
     <td align="center">
@@ -67,8 +66,8 @@
       <img src="src/resic-player-vinyl.jpg" width="100%" alt="ReSic Vinyl Player"/>
     </td>
     <td align="center">
-      <strong>Fullscreen</strong><br/>
-      <img src="src/resic-player-fullscreen.jpg" width="100%" alt="ReSic Fullscreen Player"/>
+      <strong>Classic</strong><br/>
+      <img src="src/resic-player-classic.jpg" width="100%" alt="ReSic Fullscreen Player"/>
     </td>
   </tr>
 </table>
