@@ -151,6 +151,16 @@ For signed release builds, configure the signing secrets documented in the workf
 
 ReSic uses YouTube Data API v3 for online music discovery and metadata. When a YouTube track is played, audiovisual playback is rendered in a visible, unobstructed official YouTube IFrame embedded player (minimum `200×200dp`, no hidden overlay) floating above the active screen including Now Playing. ReSic does not extract YouTube audio streams, bypass advertisements, or cache copyrighted YouTube content.
 
+### Securing your API key
+
+Client-side keys (`YOUTUBE_API_KEY` in Android `BuildConfig` and `VITE_YOUTUBE_API_KEY` in the web bundle) can be extracted from compiled apps. Until requests are moved behind a backend proxy, apply all of the following restrictions in **Google Cloud Console → APIs & Services → Credentials**:
+
+- **Android app restriction:** Restrict the Android key to package name `com.resic.music` (and `com.resic.music.debug` for debug builds) plus your signing keystore SHA-1 fingerprint(s).
+- **Web HTTP referrer restriction:** Restrict the web key to your deployed origin(s) (e.g., `https://yourdomain.example/*` and `http://localhost:*/*` for local development only).
+- **API restriction:** Limit each key strictly to **YouTube Data API v3**.
+- **Quota & billing alerts:** Set a daily quota cap and configure budget/quota alerts so unexpected spikes are caught immediately.
+- **Never commit keys:** Keep keys in `local.properties`, `.env` (gitignored), or CI secrets — never in source control.
+
 ## Contributing
 
 Suggestions, bug reports, and contributions are welcome. Please open an issue to discuss a significant change before submitting a pull request.
