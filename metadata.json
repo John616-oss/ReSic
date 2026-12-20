@@ -1,6 +1,0 @@
-{
-  "name": "ReSic",
-  "description": "ReSic — Minimalist dark-glass music player with local audio scanning, 3 selectable Now Playing layouts, real-time equalizer, listening analytics, and online music discovery.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
