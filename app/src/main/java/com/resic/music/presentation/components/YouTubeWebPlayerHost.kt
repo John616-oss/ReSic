@@ -152,6 +152,13 @@ fun YouTubeWebPlayerHost(
                 }
               }
 
+              function reportPlayerError(context, err) {
+                console.error('[ReSicYT] ' + context + ':', err && err.message ? err.message : err);
+                if (window.ReSicBridge && activeVid) {
+                  window.ReSicBridge.onPlayerError(activeVid);
+                }
+              }
+
               function onYouTubeIframeAPIReady() {
                 ytPlayer = new YT.Player('player', {
                   width: '100%',
@@ -176,12 +183,12 @@ fun YouTubeWebPlayerHost(
                         } else {
                           ev.target.pauseVideo();
                         }
-                      } catch (e) {}
+                      } catch (e) { reportPlayerError('onReady', e); }
                     },
                     onStateChange: function(ev) {
                       emitState(ev.data);
                       if ((ev.data === 5 || ev.data === -1) && wantsPlay && activeVid) {
-                        try { ev.target.playVideo(); } catch (e) {}
+                        try { ev.target.playVideo(); } catch (e) { reportPlayerError('onStateChange', e); }
                       }
                     },
                     onError: function() {
@@ -210,33 +217,33 @@ fun YouTubeWebPlayerHost(
                   } else {
                     ytPlayer.pauseVideo();
                   }
-                } catch (e) {}
+                } catch (e) { reportPlayerError('resicLoad', e); }
               };
 
               window.resicPlay = function() {
                 wantsPlay = true;
                 if (playerReady && ytPlayer) {
-                  try { ytPlayer.playVideo(); } catch (e) {}
+                  try { ytPlayer.playVideo(); } catch (e) { reportPlayerError('resicPlay', e); }
                 }
               };
 
               window.resicPause = function() {
                 wantsPlay = false;
                 if (playerReady && ytPlayer) {
-                  try { ytPlayer.pauseVideo(); } catch (e) {}
+                  try { ytPlayer.pauseVideo(); } catch (e) { reportPlayerError('resicPause', e); }
                 }
               };
 
               window.resicSeek = function(sec) {
                 if (playerReady && ytPlayer) {
-                  try { ytPlayer.seekTo(sec, true); } catch (e) {}
+                  try { ytPlayer.seekTo(sec, true); } catch (e) { reportPlayerError('resicSeek', e); }
                 }
               };
 
               window.resicSetRate = function(rate) {
                 targetRate = rate || 1.0;
                 if (playerReady && ytPlayer) {
-                  try { ytPlayer.setPlaybackRate(targetRate); } catch (e) {}
+                  try { ytPlayer.setPlaybackRate(targetRate); } catch (e) { reportPlayerError('resicSetRate', e); }
                 }
               };
 
@@ -250,7 +257,9 @@ fun YouTubeWebPlayerHost(
                       window.ReSicBridge.onProgress(activeVid, cur, dur);
                     }
                   }
-                } catch (e) {}
+                } catch (e) {
+                  console.warn('[ReSicYT] progress poll:', e && e.message ? e.message : e);
+                }
               }, 500);
             </script>
           </body>
