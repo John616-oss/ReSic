@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -63,11 +65,6 @@ fun ReSicRootShell(playerViewModel: PlayerViewModel = hiltViewModel()) {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        YouTubeWebPlayerHost(
-            playerViewModel = playerViewModel,
-            modifier = Modifier.align(Alignment.TopStart)
-        )
-
         if (showSettings) {
             SettingsScreen(
                 initialSection = settingsSection,
@@ -153,5 +150,14 @@ fun ReSicRootShell(playerViewModel: PlayerViewModel = hiltViewModel()) {
                 }
             )
         }
+
+        // Rendered above screen content so the YouTube embed stays visible and unobstructed.
+        YouTubeWebPlayerHost(
+            playerViewModel = playerViewModel,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 56.dp, end = 12.dp)
+        )
     }
 }

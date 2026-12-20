@@ -149,7 +149,7 @@ For signed release builds, configure the signing secrets documented in the workf
 
 ## YouTube Data API
 
-ReSic uses YouTube Data API v3 for online music discovery and metadata. Audiovisual playback is handed off to the official YouTube embedded player or app. ReSic does not extract YouTube audio streams, bypass advertisements, or cache copyrighted YouTube content.
+ReSic uses YouTube Data API v3 for online music discovery and metadata. When a YouTube track is played, audiovisual playback is rendered in a visible, unobstructed official YouTube IFrame embedded player (minimum `200×200dp`, no hidden overlay) floating above the active screen including Now Playing. ReSic does not extract YouTube audio streams, bypass advertisements, or cache copyrighted YouTube content.
 
 ## Contributing
 

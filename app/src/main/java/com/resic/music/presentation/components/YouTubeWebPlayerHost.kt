@@ -13,8 +13,12 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -24,7 +28,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -120,7 +125,7 @@ fun YouTubeWebPlayerHost(
         }
     }
 
-    if (!hasInitializedYouTube) return
+    if (!hasInitializedYouTube || safeActiveVideoId == null) return
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var lastLoadedVideoId by remember { mutableStateOf<String?>(null) }
@@ -302,20 +307,22 @@ fun YouTubeWebPlayerHost(
         }
     }
 
-    // Active non-zero off-interaction audio surface so Chromium keeps audio playback unthrottled
+    // Visible, unobstructed embedded YouTube player surface (>= 200x200dp per YouTube embed policy)
+    val playerShape = RoundedCornerShape(14.dp)
     Box(
         modifier = modifier
-            .size(width = 200.dp, height = 113.dp)
-            .alpha(0.005f)
+            .size(width = 240.dp, height = 200.dp)
+            .clip(playerShape)
+            .background(Color.Black)
+            .border(1.dp, Color.White.copy(alpha = 0.14f), playerShape)
     ) {
         AndroidView(
-            modifier = Modifier.size(width = 200.dp, height = 113.dp),
+            modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 WebView(ctx).apply {
                     setBackgroundColor(android.graphics.Color.BLACK)
-                    isFocusable = false
-                    isFocusableInTouchMode = false
-                    setOnTouchListener { _, _ -> true }
+                    isFocusable = true
+                    isFocusableInTouchMode = true
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     settings.mediaPlaybackRequiresUserGesture = false
