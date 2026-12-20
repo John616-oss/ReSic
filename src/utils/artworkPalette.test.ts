@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { deriveFallbackPalette, extractPaletteFromRgbSamples } from './artworkPalette';
 
 test('extractPaletteFromRgbSamples selects rich mid-tone dominant color and preserves AMOLED depth', () => {
