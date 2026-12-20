@@ -27,4 +27,12 @@ class YouTubePlaybackErrorMessageTest {
             youtubePlaybackErrorMessage("WebView -2: net::ERR_INTERNET_DISCONNECTED")
         )
     }
+
+    @Test
+    fun mapsUnexpectedPlayerPauseToRecoveryMessage() {
+        assertEquals(
+            "YouTube stopped playback unexpectedly. Tap Play to retry or choose another result.",
+            youtubePlaybackErrorMessage("unexpected pause: YouTube remained paused after a playback retry")
+        )
+    }
 }

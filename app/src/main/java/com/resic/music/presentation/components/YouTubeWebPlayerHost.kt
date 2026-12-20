@@ -145,6 +145,8 @@ fun YouTubeWebPlayerHost(
               var activeVid = '$initialVideoId';
               var wantsPlay = true;
               var targetRate = 1.0;
+              var pauseRecoveryPending = false;
+              var lastPauseRecoveryAt = 0;
 
               function emitState(code) {
                 if (window.ReSicBridge && activeVid) {
@@ -158,6 +160,36 @@ fun YouTubeWebPlayerHost(
                 if (window.ReSicBridge && activeVid) {
                   window.ReSicBridge.onPlayerError(activeVid, detail);
                 }
+              }
+
+              function recoverUnexpectedPause() {
+                if (pauseRecoveryPending || !wantsPlay) return;
+                if (Date.now() - lastPauseRecoveryAt < 10000) {
+                  reportPlayerError('unexpected pause', 'YouTube paused while playback was requested');
+                  return;
+                }
+
+                pauseRecoveryPending = true;
+                var recoveryVideoId = activeVid;
+                window.setTimeout(function() {
+                  pauseRecoveryPending = false;
+                  if (activeVid !== recoveryVideoId || !wantsPlay || !playerReady || !ytPlayer) return;
+                  try {
+                    if (!ytPlayer.getPlayerState || ytPlayer.getPlayerState() !== 2) return;
+                    lastPauseRecoveryAt = Date.now();
+                    console.warn('[ReSicYT] Unexpected pause; requesting playback once more');
+                    ytPlayer.playVideo();
+                    window.setTimeout(function() {
+                      if (activeVid === recoveryVideoId && wantsPlay &&
+                          ytPlayer && ytPlayer.getPlayerState &&
+                          ytPlayer.getPlayerState() === 2) {
+                        reportPlayerError('unexpected pause', 'YouTube remained paused after a playback retry');
+                      }
+                    }, 1500);
+                  } catch (e) {
+                    reportPlayerError('unexpected pause recovery', e);
+                  }
+                }, 500);
               }
 
               function onYouTubeIframeAPIReady() {
@@ -188,6 +220,11 @@ fun YouTubeWebPlayerHost(
                       }
                     },
                     onStateChange: function(ev) {
+                      if (ev.data === 1) pauseRecoveryPending = false;
+                      if (ev.data === 2 && wantsPlay) {
+                        recoverUnexpectedPause();
+                        return;
+                      }
                       emitState(ev.data);
                       if ((ev.data === 5 || ev.data === -1) && wantsPlay && activeVid) {
                         try { ev.target.playVideo(); } catch (e) { reportPlayerError('onStateChange', e); }
@@ -206,6 +243,8 @@ fun YouTubeWebPlayerHost(
                 activeVid = vid || '';
                 wantsPlay = !!shouldPlay;
                 targetRate = rate || 1.0;
+                pauseRecoveryPending = false;
+                lastPauseRecoveryAt = 0;
                 if (!playerReady || !ytPlayer) return;
                 try {
                   if (!activeVid) {
@@ -228,6 +267,8 @@ fun YouTubeWebPlayerHost(
 
               window.resicPlay = function() {
                 wantsPlay = true;
+                pauseRecoveryPending = false;
+                lastPauseRecoveryAt = 0;
                 if (playerReady && ytPlayer) {
                   try { ytPlayer.playVideo(); } catch (e) { reportPlayerError('resicPlay', e); }
                 }
@@ -235,6 +276,7 @@ fun YouTubeWebPlayerHost(
 
               window.resicPause = function() {
                 wantsPlay = false;
+                pauseRecoveryPending = false;
                 if (playerReady && ytPlayer) {
                   try { ytPlayer.pauseVideo(); }
                   catch (e) { console.warn('[ReSicYT] pause:', e); }

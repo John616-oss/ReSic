@@ -62,6 +62,8 @@ internal fun youtubePlaybackErrorMessage(error: String?): String {
         101, 150 -> "This video doesn't allow playback in the app. Try another result."
         153 -> "YouTube couldn't verify the player. Update Android System WebView and try again."
         else -> when {
+            error?.contains("unexpected pause", ignoreCase = true) == true ->
+                "YouTube stopped playback unexpectedly. Tap Play to retry or choose another result."
             error?.contains("ERR_INTERNET_DISCONNECTED", ignoreCase = true) == true ->
                 "No internet connection to play YouTube Music."
             error?.contains("ERR_NAME_NOT_RESOLVED", ignoreCase = true) == true ->
