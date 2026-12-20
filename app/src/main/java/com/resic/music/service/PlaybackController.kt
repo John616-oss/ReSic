@@ -3,6 +3,7 @@ package com.resic.music.service
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -38,7 +39,8 @@ data class PlaybackUiState(
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: RepeatModeSetting = RepeatModeSetting.OFF,
-    val playbackSpeed: Float = 1.0f
+    val playbackSpeed: Float = 1.0f,
+    val playbackError: String? = null
 )
 
 sealed interface YouTubePlayerCommand {
@@ -51,6 +53,23 @@ fun Song.isYouTubeUri(): Boolean = contentUri.startsWith("youtube://")
 
 fun Song.youtubeVideoIdOrNull(): String? =
     if (isYouTubeUri()) contentUri.removePrefix("youtube://").trim().takeIf { it.isNotEmpty() } else null
+
+internal fun youtubePlaybackErrorMessage(error: String?): String {
+    return when (error?.trim()?.toIntOrNull()) {
+        2 -> "YouTube returned an invalid video ID."
+        5 -> "YouTube couldn't play this video in the current player."
+        100 -> "This video is unavailable, private, or removed."
+        101, 150 -> "This video doesn't allow playback in the app. Try another result."
+        153 -> "YouTube couldn't verify the player. Update Android System WebView and try again."
+        else -> when {
+            error?.contains("ERR_INTERNET_DISCONNECTED", ignoreCase = true) == true ->
+                "No internet connection to play YouTube Music."
+            error?.contains("ERR_NAME_NOT_RESOLVED", ignoreCase = true) == true ->
+                "Couldn't connect to YouTube. Check your internet connection."
+            else -> "YouTube couldn't play this result. Try another result or check your connection."
+        }
+    }
+}
 
 @Singleton
 class PlaybackController @Inject constructor(
@@ -120,6 +139,7 @@ class PlaybackController @Inject constructor(
         if (songs.isEmpty()) return
         val safeIndex = startIndex.coerceIn(0, songs.lastIndex)
         consecutiveYouTubeErrors = 0
+        _state.value = _state.value.copy(playbackError = null)
         isMixedQueue = songs.any { it.isYouTubeUri() }
 
         if (!isMixedQueue) {
@@ -133,7 +153,8 @@ class PlaybackController @Inject constructor(
                 isBuffering = false,
                 isPlaying = true,
                 positionMs = 0L,
-                durationMs = target.durationMs
+                durationMs = target.durationMs,
+                playbackError = null
             )
             controller?.apply {
                 setMediaItems(items, safeIndex, 0L)
@@ -163,7 +184,8 @@ class PlaybackController @Inject constructor(
                 isPlaying = true,
                 isBuffering = true,
                 positionMs = 0L,
-                durationMs = target.durationMs.coerceAtLeast(1000L)
+                durationMs = target.durationMs.coerceAtLeast(1000L),
+                playbackError = null
             )
         } else {
             _state.value = _state.value.copy(
@@ -173,7 +195,8 @@ class PlaybackController @Inject constructor(
                 isPlaying = true,
                 isBuffering = false,
                 positionMs = 0L,
-                durationMs = target.durationMs
+                durationMs = target.durationMs,
+                playbackError = null
             )
             controller?.apply {
                 setMediaItems(listOf(target.toMediaItem()), 0, 0L)
@@ -318,7 +341,11 @@ class PlaybackController @Inject constructor(
         when (ytStateCode) {
             1 -> {
                 consecutiveYouTubeErrors = 0
-                _state.value = _state.value.copy(isPlaying = true, isBuffering = false)
+                _state.value = _state.value.copy(
+                    isPlaying = true,
+                    isBuffering = false,
+                    playbackError = null
+                )
             }
             2 -> {
                 _state.value = _state.value.copy(isPlaying = false, isBuffering = false)
@@ -341,17 +368,32 @@ class PlaybackController @Inject constructor(
         )
     }
 
-    fun onYouTubeError(videoId: String) {
+    fun onYouTubeError(videoId: String, error: String? = null) {
         val curState = _state.value
         val activeId = curState.currentSong?.youtubeVideoIdOrNull() ?: return
         if (videoId != activeId) return
 
         consecutiveYouTubeErrors += 1
-        if (curState.queue.size > 1 && consecutiveYouTubeErrors < curState.queue.size) {
+        if (!error.isNullOrBlank()) {
+            Log.w("ReSicPlayback", "YouTube playback error for $videoId: $error")
+        }
+        val hasNext = curState.currentIndex < curState.queue.lastIndex ||
+            (curState.shuffleEnabled && curState.queue.size > 1) ||
+            curState.repeatMode == RepeatModeSetting.ALL
+        if (hasNext && consecutiveYouTubeErrors < curState.queue.size) {
             next(fromTrackEnd = false)
         } else {
-            _state.value = curState.copy(isPlaying = false, isBuffering = false)
+            _state.value = curState.copy(
+                isPlaying = false,
+                isBuffering = false,
+                playbackError = youtubePlaybackErrorMessage(error)
+            )
+            _youTubeCommands.tryEmit(YouTubePlayerCommand.SetPlaying(false))
         }
+    }
+
+    fun clearPlaybackError() {
+        _state.value = _state.value.copy(playbackError = null)
     }
 
     private fun Song.toMediaItem(): MediaItem =

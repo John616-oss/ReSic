@@ -273,8 +273,11 @@ class PlayerViewModel @Inject constructor(
     fun onYouTubeProgress(videoId: String, positionMs: Long, durationMs: Long) =
         playbackController.onYouTubeProgress(videoId, positionMs, durationMs)
 
-    fun onYouTubeError(videoId: String) =
-        playbackController.onYouTubeError(videoId)
+    fun onYouTubeError(videoId: String, error: String? = null) =
+        playbackController.onYouTubeError(videoId, error)
+
+    fun clearPlaybackError() =
+        playbackController.clearPlaybackError()
 
     fun pauseFromAudioFocus() =
         playbackController.pauseIfYouTube()

@@ -41,7 +41,7 @@ import kotlin.math.roundToLong
 private class YouTubeAudioBridge(
     private val onState: (String, Int) -> Unit,
     private val onProgress: (String, Long, Long) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String, String) -> Unit
 ) {
     @JavascriptInterface
     fun onPlayerState(videoId: String, state: Int) {
@@ -62,8 +62,8 @@ private class YouTubeAudioBridge(
     }
 
     @JavascriptInterface
-    fun onPlayerError(videoId: String) {
-        onError(videoId)
+    fun onPlayerError(videoId: String, error: String) {
+        onError(videoId, error)
     }
 }
 
@@ -153,9 +153,10 @@ fun YouTubeWebPlayerHost(
               }
 
               function reportPlayerError(context, err) {
-                console.error('[ReSicYT] ' + context + ':', err && err.message ? err.message : err);
+                var detail = context + ': ' + (err && err.message ? err.message : String(err));
+                console.error('[ReSicYT] ' + detail);
                 if (window.ReSicBridge && activeVid) {
-                  window.ReSicBridge.onPlayerError(activeVid);
+                  window.ReSicBridge.onPlayerError(activeVid, detail);
                 }
               }
 
@@ -176,14 +177,15 @@ fun YouTubeWebPlayerHost(
                   events: {
                     onReady: function(ev) {
                       playerReady = true;
-                      try {
-                        ev.target.setPlaybackRate(targetRate);
-                        if (wantsPlay && activeVid) {
-                          ev.target.playVideo();
-                        } else {
-                          ev.target.pauseVideo();
-                        }
-                      } catch (e) { reportPlayerError('onReady', e); }
+                      try { ev.target.setPlaybackRate(targetRate); }
+                      catch (e) { console.warn('[ReSicYT] playback rate:', e); }
+                      if (wantsPlay && activeVid) {
+                        try { ev.target.playVideo(); }
+                        catch (e) { reportPlayerError('onReady play', e); }
+                      } else {
+                        try { ev.target.pauseVideo(); }
+                        catch (e) { console.warn('[ReSicYT] initial pause:', e); }
+                      }
                     },
                     onStateChange: function(ev) {
                       emitState(ev.data);
@@ -191,9 +193,9 @@ fun YouTubeWebPlayerHost(
                         try { ev.target.playVideo(); } catch (e) { reportPlayerError('onStateChange', e); }
                       }
                     },
-                    onError: function() {
+                    onError: function(ev) {
                       if (window.ReSicBridge && activeVid) {
-                        window.ReSicBridge.onPlayerError(activeVid);
+                        window.ReSicBridge.onPlayerError(activeVid, String(ev.data));
                       }
                     }
                   }
@@ -210,12 +212,16 @@ fun YouTubeWebPlayerHost(
                     ytPlayer.pauseVideo();
                     return;
                   }
-                  ytPlayer.loadVideoById(activeVid);
-                  ytPlayer.setPlaybackRate(targetRate);
+                  try { ytPlayer.loadVideoById(activeVid); }
+                  catch (e) { reportPlayerError('resicLoad', e); return; }
+                  try { ytPlayer.setPlaybackRate(targetRate); }
+                  catch (e) { console.warn('[ReSicYT] playback rate:', e); }
                   if (wantsPlay) {
-                    ytPlayer.playVideo();
+                    try { ytPlayer.playVideo(); }
+                    catch (e) { reportPlayerError('resicLoad play', e); }
                   } else {
-                    ytPlayer.pauseVideo();
+                    try { ytPlayer.pauseVideo(); }
+                    catch (e) { console.warn('[ReSicYT] pause:', e); }
                   }
                 } catch (e) { reportPlayerError('resicLoad', e); }
               };
@@ -230,20 +236,23 @@ fun YouTubeWebPlayerHost(
               window.resicPause = function() {
                 wantsPlay = false;
                 if (playerReady && ytPlayer) {
-                  try { ytPlayer.pauseVideo(); } catch (e) { reportPlayerError('resicPause', e); }
+                  try { ytPlayer.pauseVideo(); }
+                  catch (e) { console.warn('[ReSicYT] pause:', e); }
                 }
               };
 
               window.resicSeek = function(sec) {
                 if (playerReady && ytPlayer) {
-                  try { ytPlayer.seekTo(sec, true); } catch (e) { reportPlayerError('resicSeek', e); }
+                  try { ytPlayer.seekTo(sec, true); }
+                  catch (e) { console.warn('[ReSicYT] seek:', e); }
                 }
               };
 
               window.resicSetRate = function(rate) {
                 targetRate = rate || 1.0;
                 if (playerReady && ytPlayer) {
-                  try { ytPlayer.setPlaybackRate(targetRate); } catch (e) { reportPlayerError('resicSetRate', e); }
+                  try { ytPlayer.setPlaybackRate(targetRate); }
+                  catch (e) { console.warn('[ReSicYT] playback rate:', e); }
                 }
               };
 
@@ -349,7 +358,10 @@ fun YouTubeWebPlayerHost(
                             if (request?.isForMainFrame == true) {
                                 val currentId = lastLoadedVideoId
                                 if (currentId != null) {
-                                    playerViewModel.onYouTubeError(currentId)
+                                    val detail = error?.let {
+                                        "WebView ${it.errorCode}: ${it.description}"
+                                    } ?: "WebView failed to load the player."
+                                    playerViewModel.onYouTubeError(currentId, detail)
                                 }
                             }
                         }
@@ -362,8 +374,8 @@ fun YouTubeWebPlayerHost(
                             onProgress = { vid, posMs, durMs ->
                                 post { playerViewModel.onYouTubeProgress(vid, posMs, durMs) }
                             },
-                            onError = { vid ->
-                                post { playerViewModel.onYouTubeError(vid) }
+                            onError = { vid, error ->
+                                post { playerViewModel.onYouTubeError(vid, error) }
                             }
                         ),
                         "ReSicBridge"
