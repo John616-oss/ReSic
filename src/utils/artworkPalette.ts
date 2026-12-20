@@ -34,6 +34,15 @@ function darkenForAmoled(r: number, g: number, b: number, factor: number): strin
   return rgbToHex(mr, mg, mb);
 }
 
+function brightenForBackdrop(r: number, g: number, b: number): string {
+  const lift = 0.18;
+  return rgbToHex(
+    r + (255 - r) * lift,
+    g + (255 - g) * lift,
+    b + (255 - b) * lift,
+  );
+}
+
 export function extractPaletteFromRgbSamples(
   samples: Array<{ r: number; g: number; b: number }>,
   seed = ''
@@ -44,6 +53,10 @@ export function extractPaletteFromRgbSamples(
   let domR = 62;
   let domG = 28;
   let domB = 42;
+  let accentScore = -1;
+  let accentR = 244;
+  let accentG = 166;
+  let accentB = 184;
 
   let avgR = 0;
   let avgG = 0;
@@ -67,6 +80,15 @@ export function extractPaletteFromRgbSamples(
       domG = s.g;
       domB = s.b;
     }
+
+    const accentLumWeight = lum >= 42 && lum <= 238 ? 1 : 0.25;
+    const candidateAccentScore = (chroma * 0.75 + lum * 0.25) * accentLumWeight;
+    if (candidateAccentScore > accentScore) {
+      accentScore = candidateAccentScore;
+      accentR = s.r;
+      accentG = s.g;
+      accentB = s.b;
+    }
   }
 
   avgR /= samples.length;
@@ -76,7 +98,7 @@ export function extractPaletteFromRgbSamples(
   return {
     primary: darkenForAmoled(domR, domG, domB, 0.42),
     secondary: darkenForAmoled(avgR, avgG, avgB, 0.22),
-    accent: '#F4A6B8',
+    accent: brightenForBackdrop(accentR, accentG, accentB),
   };
 }
 

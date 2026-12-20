@@ -3,6 +3,8 @@ package com.resic.music.utils
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import android.util.LruCache
+import coil.request.CachePolicy
 import androidx.compose.ui.graphics.Color
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -15,17 +17,19 @@ import kotlinx.coroutines.withContext
 
 data class ArtworkPalette(
     val primary: Color,
-    val secondary: Color
+    val secondary: Color,
+    val accent: Color = Color(0xFFF4A6B8)
 )
 
 object ArtworkColorExtractor {
     private val fallbackPalettes = listOf(
-        ArtworkPalette(Color(0xFF3E1C2A), Color(0xFF1B1120)),
-        ArtworkPalette(Color(0xFF2F1D32), Color(0xFF131122)),
-        ArtworkPalette(Color(0xFF442029), Color(0xFF1D1418)),
-        ArtworkPalette(Color(0xFF2A2139), Color(0xFF11131E)),
-        ArtworkPalette(Color(0xFF3A1E24), Color(0xFF1A1116))
+        ArtworkPalette(Color(0xFF3E1C2A), Color(0xFF1B1120), Color(0xFFF4A6B8)),
+        ArtworkPalette(Color(0xFF2F1D32), Color(0xFF131122), Color(0xFFE89AB0)),
+        ArtworkPalette(Color(0xFF442029), Color(0xFF1D1418), Color(0xFFF2A3B3)),
+        ArtworkPalette(Color(0xFF2A2139), Color(0xFF11131E), Color(0xFFDF9BB3)),
+        ArtworkPalette(Color(0xFF3A1E24), Color(0xFF1A1116), Color(0xFFF5AEB9))
     )
+    private val paletteCache = LruCache<String, ArtworkPalette>(96)
 
     fun fallbackFor(seed: String): ArtworkPalette {
         val idx = abs(seed.hashCode()) % fallbackPalettes.size
@@ -39,18 +43,25 @@ object ArtworkColorExtractor {
     ): ArtworkPalette = withContext(Dispatchers.IO) {
         val fallback = fallbackFor(seed)
         if (artworkUri.isNullOrBlank()) return@withContext fallback
+        val cacheKey = "$seed::$artworkUri"
+        paletteCache.get(cacheKey)?.let { return@withContext it }
 
         val bitmap = runCatching {
             val request = ImageRequest.Builder(context)
                 .data(artworkUri)
-                .size(32)
+                .size(160)
+                .memoryCachePolicy(CachePolicy.ENABLED)
                 .allowHardware(false)
                 .build()
             val result = context.imageLoader.execute(request)
             ((result as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap
         }.getOrNull() ?: return@withContext fallback
 
-        extractFromBitmap(bitmap) ?: fallback
+        val palette = withContext(Dispatchers.Default) {
+            extractFromBitmap(bitmap) ?: fallback
+        }
+        paletteCache.put(cacheKey, palette)
+        palette
     }
 
     private fun extractFromBitmap(bitmap: Bitmap): ArtworkPalette? {
@@ -62,6 +73,10 @@ object ArtworkColorExtractor {
         var domR = 62f
         var domG = 28f
         var domB = 42f
+        var accentScore = -1f
+        var accentR = 244f
+        var accentG = 166f
+        var accentB = 184f
         var sumR = 0f
         var sumG = 0f
         var sumB = 0f
@@ -97,6 +112,15 @@ object ArtworkColorExtractor {
                         domG = g
                         domB = b
                     }
+
+                    val accentLumWeight = if (lum in 42f..238f) 1f else 0.25f
+                    val candidateAccentScore = (chroma * 0.75f + lum * 0.25f) * accentLumWeight
+                    if (candidateAccentScore > accentScore) {
+                        accentScore = candidateAccentScore
+                        accentR = r
+                        accentG = g
+                        accentB = b
+                    }
                 }
                 x += stepX
             }
@@ -110,7 +134,18 @@ object ArtworkColorExtractor {
 
         return ArtworkPalette(
             primary = darkenForAmoled(domR, domG, domB, 0.44f),
-            secondary = darkenForAmoled(avgR, avgG, avgB, 0.22f)
+            secondary = darkenForAmoled(avgR, avgG, avgB, 0.22f),
+            accent = brightenForBackdrop(accentR, accentG, accentB)
+        )
+    }
+
+    private fun brightenForBackdrop(r: Float, g: Float, b: Float): Color {
+        val lift = 0.18f
+        return Color(
+            red = (r + (255f - r) * lift) / 255f,
+            green = (g + (255f - g) * lift) / 255f,
+            blue = (b + (255f - b) * lift) / 255f,
+            alpha = 1f
         )
     }
 

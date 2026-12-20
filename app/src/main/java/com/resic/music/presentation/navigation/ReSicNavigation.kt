@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -56,7 +57,7 @@ fun ReSicRootShell(playerViewModel: PlayerViewModel = hiltViewModel()) {
     var showSettings by remember { mutableStateOf(false) }
     var settingsSection by remember { mutableStateOf(SettingsSection.AUDIO) }
 
-    val playback by playerViewModel.playbackState.collectAsState()
+    val playback by playerViewModel.nowPlayingState.collectAsStateWithLifecycle()
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomClearance = navBarInset +
         (if (playback.currentSong != null) 156.dp else 96.dp) +
@@ -122,10 +123,6 @@ fun ReSicRootShell(playerViewModel: PlayerViewModel = hiltViewModel()) {
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
             ) {
-                val progress = if (playback.durationMs > 0L) {
-                    playback.positionMs.toFloat() / playback.durationMs.toFloat()
-                } else 0f
-
                 playback.playbackError?.let { error ->
                     Row(
                         modifier = Modifier
@@ -157,10 +154,10 @@ fun ReSicRootShell(playerViewModel: PlayerViewModel = hiltViewModel()) {
                     Spacer(Modifier.height(4.dp))
                 }
 
-                FloatingMiniPlayer(
+                FloatingMiniPlayerWithProgress(
+                    playerViewModel = playerViewModel,
                     song = playback.currentSong,
                     isPlaying = playback.isPlaying,
-                    progress = progress,
                     onTogglePlay = playerViewModel::togglePlayPause,
                     onNext = playerViewModel::next,
                     onExpand = { showNowPlaying = true }
@@ -202,4 +199,31 @@ fun ReSicRootShell(playerViewModel: PlayerViewModel = hiltViewModel()) {
                 .padding(top = 56.dp, end = 12.dp)
         )
     }
+}
+
+@Composable
+private fun FloatingMiniPlayerWithProgress(
+    playerViewModel: PlayerViewModel,
+    song: com.resic.music.domain.model.Song?,
+    isPlaying: Boolean,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+    onExpand: () -> Unit
+) {
+    val positionMs by playerViewModel.playbackPositionMs.collectAsStateWithLifecycle()
+    val durationMs by playerViewModel.playbackDurationMs.collectAsStateWithLifecycle()
+    val progress = if (durationMs > 0L) {
+        positionMs.toFloat() / durationMs.toFloat()
+    } else {
+        0f
+    }
+
+    FloatingMiniPlayer(
+        song = song,
+        isPlaying = isPlaying,
+        progress = progress,
+        onTogglePlay = onTogglePlay,
+        onNext = onNext,
+        onExpand = onExpand
+    )
 }

@@ -118,6 +118,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.resic.music.domain.model.AppSettings
 import com.resic.music.domain.model.NowPlayingLayout
@@ -188,54 +189,173 @@ internal fun FloatingPlayerBottomNav(
     onLibrary: () -> Unit,
     onSearch: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(CircleShape)
-            .background(Color(0xFF0E0618).copy(alpha = 0.84f))
-            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        val items = listOf(
-            Triple("Home", Icons.Rounded.Home, activeTab == BottomTab.HOME) to onHome,
-            Triple("Playlists", Icons.Rounded.QueueMusic, activeTab == BottomTab.LIBRARY) to onPlaylists,
-            Triple("Library", Icons.Rounded.LibraryMusic, activeTab == BottomTab.LOCAL) to onLibrary,
-            Triple("Search", Icons.Rounded.Search, activeTab == BottomTab.SEARCH) to onSearch
-        )
-        items.forEach { (meta, action) ->
-            val (label, icon, selected) = meta
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 44.dp)
-                    .clip(CircleShape)
-                    .background(if (selected) NeonGlassBg else Color.Transparent)
-                    .clickable(onClick = action)
-                    .padding(vertical = 5.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalDivider(color = Color.White.copy(alpha = 0.25f), thickness = 1.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val items = listOf(
+                Triple("Home", Icons.Rounded.Home, activeTab == BottomTab.HOME) to onHome,
+                Triple("Playlists", Icons.Rounded.QueueMusic, activeTab == BottomTab.LIBRARY) to onPlaylists,
+                Triple("Library", Icons.Rounded.LibraryMusic, activeTab == BottomTab.LOCAL) to onLibrary,
+                Triple("Search", Icons.Rounded.Search, activeTab == BottomTab.SEARCH) to onSearch
+            )
+            items.forEach { (meta, action) ->
+                val (label, icon, selected) = meta
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clickable(onClick = action)
+                        .padding(vertical = 4.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = label,
-                        tint = if (selected) NeonPinkText else Color(0xFFA1A1AA),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = label,
-                        fontSize = 10.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) Color.White else Color(0xFFA1A1AA),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = label,
+                            tint = Color.White.copy(alpha = if (selected) 1f else 0.72f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = label,
+                            fontSize = 10.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = Color.White.copy(alpha = if (selected) 1f else 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun NowPlayingControls(
+    isPlaying: Boolean,
+    shuffleEnabled: Boolean,
+    repeatMode: RepeatModeSetting,
+    onToggleShuffle: () -> Unit,
+    onPrevious: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(
+            onClick = onToggleShuffle,
+            modifier = Modifier.size(48.dp)
+        ) {
+            Icon(
+                Icons.Rounded.Shuffle,
+                contentDescription = if (shuffleEnabled) "Disable shuffle" else "Enable shuffle",
+                tint = Color.White.copy(alpha = if (shuffleEnabled) 1f else 0.75f),
+                modifier = Modifier.size(21.dp)
+            )
+        }
+        IconButton(onClick = onPrevious, modifier = Modifier.size(48.dp)) {
+            Icon(
+                Icons.Rounded.SkipPrevious,
+                contentDescription = "Previous track",
+                tint = Color.White,
+                modifier = Modifier.size(28.dp)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(CircleShape)
+                .background(Color.White)
+                .clickable(onClick = onTogglePlay),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = if (isPlaying) "Pause" else "Play",
+                tint = Color(0xFF1C1424),
+                modifier = Modifier.size(34.dp)
+            )
+        }
+        IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) {
+            Icon(
+                Icons.Rounded.SkipNext,
+                contentDescription = "Next track",
+                tint = Color.White,
+                modifier = Modifier.size(28.dp)
+            )
+        }
+        IconButton(
+            onClick = onCycleRepeat,
+            modifier = Modifier.size(48.dp)
+        ) {
+            Icon(
+                imageVector = if (repeatMode == RepeatModeSetting.ONE) {
+                    Icons.Rounded.RepeatOne
+                } else {
+                    Icons.Rounded.Repeat
+                },
+                contentDescription = "Repeat mode ${repeatMode.name.lowercase()}",
+                tint = Color.White.copy(
+                    alpha = if (repeatMode == RepeatModeSetting.OFF) 0.75f else 1f
+                ),
+                modifier = Modifier.size(21.dp)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun NowPlayingProgressControls(
+    positionMs: StateFlow<Long>,
+    durationMs: StateFlow<Long>,
+    onSeekMs: (Long) -> Unit
+) {
+    val position by positionMs.collectAsStateWithLifecycle()
+    val duration by durationMs.collectAsStateWithLifecycle()
+    val safeDuration = duration.coerceAtLeast(1L)
+
+    Column {
+        Slider(
+            value = (position.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f),
+            onValueChange = { fraction -> onSeekMs((fraction * safeDuration).toLong()) },
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = Color.White,
+                inactiveTrackColor = Color.White.copy(alpha = 0.30f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = TimeFormatter.formatMs(position),
+                style = MonoTextStyle.copy(fontSize = 11.sp),
+                color = Color.White.copy(alpha = 0.75f)
+            )
+            Text(
+                text = TimeFormatter.formatMs(duration),
+                style = MonoTextStyle.copy(fontSize = 11.sp),
+                color = Color.White.copy(alpha = 0.75f)
+            )
         }
     }
 }

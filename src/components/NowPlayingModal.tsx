@@ -49,7 +49,6 @@ import {
 import { findActiveLyricIndex, type SongLyrics } from '../utils/lyrics';
 import { formatDuration } from '../utils/musicEngine';
 import {
-  AudioReactiveVisualizer,
   DynamicCinematicBackdrop,
 } from './DynamicCinematicBackdrop';
 import { ReSicLogo } from './ReSicLogo';
@@ -102,17 +101,17 @@ const LAYOUT_OPTIONS: { id: NowPlayingLayout; name: string; description: string 
   {
     id: 'classic',
     name: 'Classic Immersion',
-    description: 'Large artwork, reflection & side rail',
+    description: 'Large album artwork and clean controls',
   },
   {
     id: 'vinyl',
     name: 'Vinyl Play',
-    description: 'Turntable plinth, grooves & tonearm',
+    description: 'Album-colored label, grooves & tonearm',
   },
   {
     id: 'fullscreen',
     name: 'Full-Screen Dynamic',
-    description: 'Cinematic backdrop, visualizer & lyrics',
+    description: 'Synchronized lyrics and compact artwork',
   },
 ];
 
@@ -133,7 +132,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   accentColor,
   dynamicArtworkBg,
   animationsEnabled,
-  getFrequencyBands,
   onSelectOutputDevice,
   onNavigateTab,
   onClose,
@@ -160,9 +158,11 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const [showOutputSheet, setShowOutputSheet] = useState(false);
   const [pendingLayout, setPendingLayout] = useState<NowPlayingLayout>(layout);
 
-  const [palette, setPalette] = useState<ArtworkPalette>(() =>
-    deriveFallbackPalette(song ? `${song.title} ${song.artist}` : 'resic')
+  const fallbackPalette = useMemo(
+    () => deriveFallbackPalette(song ? `${song.title} ${song.artist}` : 'resic'),
+    [song?.title, song?.artist]
   );
+  const [palette, setPalette] = useState<ArtworkPalette>(fallbackPalette);
   const [lyrics, setLyrics] = useState<SongLyrics | null>(null);
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [lyricsReloadNonce, setLyricsReloadNonce] = useState(0);
@@ -173,22 +173,23 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const [activeDeviceId, setActiveDeviceId] = useState<string>('');
   const [activeDeviceLabel, setActiveDeviceLabel] = useState<string>('This Device');
 
-  const inlineLineRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const sheetLineRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
 
   // Extract dominant artwork palette dynamically per song
   useEffect(() => {
     if (!song) return;
     let cancelled = false;
-    const seed = `${song.title} ${song.artist}`;
-    setPalette(deriveFallbackPalette(seed));
-    void extractDominantPalette(song.artwork, seed).then((next) => {
+    setPalette(fallbackPalette);
+    void extractDominantPalette(
+      song.artwork,
+      `${song.title} ${song.artist}`,
+    ).then((next) => {
       if (!cancelled) setPalette(next);
     });
     return () => {
       cancelled = true;
     };
-  }, [song?.id, song?.artwork, song?.title, song?.artist]);
+  }, [song?.id, song?.artwork, song?.title, song?.artist, fallbackPalette]);
 
   // Fetch synced lyrics automatically for every active song
   useEffect(() => {
@@ -279,17 +280,12 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   useEffect(() => {
     if (!isOpen || activeLyricIndex < 0) return;
     const behavior = animationsEnabled ? 'smooth' : 'auto';
-    if (layout === 'fullscreen') {
-      inlineLineRefs.current
-        .get(activeLyricIndex)
-        ?.scrollIntoView({ behavior, block: 'center' });
-    }
     if (showLyricsSheet) {
       sheetLineRefs.current
         .get(activeLyricIndex)
         ?.scrollIntoView({ behavior, block: 'center' });
     }
-  }, [activeLyricIndex, isOpen, layout, showLyricsSheet, animationsEnabled]);
+  }, [activeLyricIndex, isOpen, showLyricsSheet, animationsEnabled]);
 
   const inlineLyricPreview = useMemo(() => {
     if (lyricsLoading) return 'Syncing lyrics...';
@@ -313,8 +309,16 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const progressPct =
     duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
   const showVideoStage = song.sourceKind === 'youtube-music' && showYouTubeVideo;
-  const usesSideRail = layout === 'classic' && !showVideoStage;
-  const showInlineLyricStrip = (layout === 'classic' || layout === 'vinyl') && !showVideoStage;
+  const showInlineLyricStrip = layout === 'classic' && !showVideoStage;
+  const backdropPalette = dynamicArtworkBg ? palette : fallbackPalette;
+  const fullscreenLines = lyrics?.syncedLines ?? [];
+  const spotlightIndex = Math.min(
+    Math.max(0, activeLyricIndex),
+    Math.max(0, fullscreenLines.length - 1),
+  );
+  const spotlightLine = fullscreenLines[spotlightIndex];
+  const previousSpotlightLine = fullscreenLines[spotlightIndex - 1];
+  const nextSpotlightLine = fullscreenLines[spotlightIndex + 1];
 
   const sourceIndicator =
     song.sourceKind === 'youtube-music'
@@ -363,9 +367,8 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     >
       {/* Dynamic Artwork + Atmospheric Moon/Cityscape/Sakura Backdrop */}
       <DynamicCinematicBackdrop
-        artworkUrl={song.artwork}
         palette={palette}
-        mode={layout}
+        fallbackPalette={fallbackPalette}
         dynamicArtworkBg={dynamicArtworkBg}
         animationsEnabled={animationsEnabled}
       />
@@ -377,7 +380,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Minimize Now Playing"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.14] backdrop-blur-xl transition-transform active:scale-95"
+            className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full text-white/85 hover:bg-white/10 transition-colors active:scale-95"
           >
             <ChevronDown className="w-5 h-5" />
           </button>
@@ -389,22 +392,22 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             type="button"
             onClick={openLayoutPicker}
             aria-label="Choose Appearance Mode"
-            className="min-h-[44px] px-3.5 rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.14] backdrop-blur-xl text-xs font-medium inline-flex items-center gap-1.5 transition-transform active:scale-95"
+            className="min-h-[48px] px-3.5 rounded-full text-sm font-medium inline-flex items-center gap-2 hover:bg-white/10 transition-colors active:scale-95"
           >
-            <LayoutTemplate className="w-4 h-4 text-[#FF6EC7]" />
+            <LayoutTemplate className="w-4 h-4 text-white/80" />
             <span>
               {layout === 'classic'
                 ? 'Classic'
                 : layout === 'vinyl'
                   ? 'Vinyl'
-                  : 'Dynamic'}
+                  : 'Fullscreen'}
             </span>
           </button>
           <button
             type="button"
             onClick={() => setShowMore(true)}
             aria-label="More options"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.14] backdrop-blur-xl transition-transform active:scale-95"
+            className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full text-white/85 hover:bg-white/10 transition-colors active:scale-95"
           >
             <MoreHorizontal className="w-5 h-5" />
           </button>
@@ -412,181 +415,176 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
       </header>
 
       {/* Main Content */}
-      <main className="relative z-10 flex-1 flex flex-col justify-between px-4 sm:px-10 pb-3 pt-1 max-w-3xl w-full mx-auto overflow-hidden">
+      <main className="relative z-10 flex-1 flex flex-col justify-between px-4 sm:px-10 pb-2 pt-1 max-w-3xl w-full mx-auto overflow-hidden">
         {/* Stage Section */}
         {song.sourceKind === 'youtube-music' && showYouTubeVideo ? (
           <div className="flex-1 min-h-[190px]" />
         ) : (
-          <div className="flex-1 flex flex-col justify-center min-h-0 py-1.5">
+          <div className="flex-1 flex flex-col justify-center min-h-0 py-1">
             {/* MODE 01 – CLASSIC IMMERSION */}
             {layout === 'classic' && (
-              <div className="w-full h-full flex items-center justify-center gap-4 sm:gap-8 min-h-0">
-                <div className="flex-1 flex flex-col items-center justify-center min-w-0">
-                  <AlbumArtWithReflection
-                    key={song.id}
-                    artwork={song.artwork}
-                    album={song.album}
-                    sizeClass="w-[218px] sm:w-[290px] md:w-[310px]"
-                    glowColor={palette.primary}
-                  />
-                </div>
-                <VerticalControlRail
-                  isPlaying={isPlaying}
-                  isFavorite={isFavorite}
-                  songTitle={song.title}
-                  onToggleFavorite={() => onToggleFavorite(song.id)}
-                  onPrev={onPrev}
-                  onTogglePlay={onTogglePlay}
-                  onNext={onNext}
+              <div className="w-full h-full flex items-center justify-center min-h-0">
+                <img
+                  key={song.id}
+                  src={song.artwork}
+                  alt={`${song.album} cover`}
+                  referrerPolicy="no-referrer"
+                  className="w-[min(330px,88vw,40vh)] aspect-square rounded-[20px] object-cover shadow-[0_20px_40px_rgba(0,0,0,0.28)]"
                 />
               </div>
             )}
 
             {/* MODE 02 – VINYL PLAY (Centered Audiophile Turntable Plinth) */}
             {layout === 'vinyl' && (
-              <div className="w-full h-full flex items-center justify-center min-h-0">
+              <div className="w-full h-full flex flex-col items-center justify-center gap-1 min-h-0">
+                <div className="flex items-center justify-center gap-2 min-w-0 shrink-0">
+                  <div className="min-w-0 text-center">
+                    <p className="text-2xl font-bold text-white truncate">{song.title}</p>
+                    <p className="text-sm text-white/75 truncate">{song.artist}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onToggleFavorite(song.id)}
+                    aria-label={
+                      isFavorite
+                        ? `Remove ${song.title} from Favorites`
+                        : `Favorite ${song.title}`
+                    }
+                    className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full text-white/85 hover:bg-white/10"
+                  >
+                    <Heart className={`w-5 h-5 ${isFavorite ? 'fill-current' : ''}`} />
+                  </button>
+                </div>
                 <VinylTurntable
                   key={song.id}
-                  artwork={song.artwork}
-                  album={song.album}
                   isPlaying={isPlaying}
                   animationsEnabled={animationsEnabled}
-                  glowColor={palette.primary}
-                  secondaryGlowColor={palette.secondary}
+                  labelColor={backdropPalette.accent}
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowLyricsSheet(true)}
+                  aria-label="Open synchronized lyrics"
+                  className="min-h-[44px] max-w-full px-3 inline-flex items-center gap-2 text-sm text-white/75 hover:text-white"
+                >
+                  <span className="truncate">{inlineLyricPreview}</span>
+                  <ChevronRight className="w-4 h-4 shrink-0" />
+                </button>
               </div>
             )}
 
-            {/* MODE 03 – FULL-SCREEN DYNAMIC: Artwork Capsule + Floating Glassmorphism Synced Lyrics Panel + Visualizer */}
             {layout === 'fullscreen' && (
-              <div className="w-full h-full flex flex-col gap-2.5 min-h-0">
-                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-[#140A20]/55 border border-white/[0.14] backdrop-blur-2xl shrink-0">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src={song.artwork}
-                      alt={`${song.album} cover`}
-                      referrerPolicy="no-referrer"
-                      className="w-12 h-12 rounded-xl object-cover border border-white/15 shadow-[0_8px_24px_rgba(255,46,147,0.25)] shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-white truncate">{song.album}</p>
-                      <p className="text-xs text-[#FF6EC7] truncate">{sourceIndicator}</p>
-                    </div>
-                  </div>
-                  <AudioReactiveVisualizer
-                    isPlaying={isPlaying}
-                    animationsEnabled={animationsEnabled}
-                    getFrequencyBands={getFrequencyBands}
+              <div className="w-full h-full flex flex-col min-h-0">
+                <div className="flex items-center gap-2 py-1 shrink-0">
+                  <img
+                    src={song.artwork}
+                    alt={`${song.album} cover`}
+                    referrerPolicy="no-referrer"
+                    className="w-11 h-11 rounded-xl object-cover shrink-0"
                   />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-base font-semibold text-white truncate">{song.title}</p>
+                    <p className="text-sm text-white/75 truncate">{song.artist}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onToggleFavorite(song.id)}
+                    aria-label={
+                      isFavorite
+                        ? `Remove ${song.title} from Favorites`
+                        : `Favorite ${song.title}`
+                    }
+                    className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full text-white/85 hover:bg-white/10 shrink-0"
+                  >
+                    <Heart className={`w-5 h-5 ${isFavorite ? 'fill-current' : ''}`} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRetryLyrics}
+                    aria-label="Refresh lyrics"
+                    className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full text-white/75 hover:text-white shrink-0"
+                  >
+                    <RefreshCw
+                      className={`w-4 h-4 ${
+                        lyricsLoading && animationsEnabled ? 'animate-spin' : ''
+                      }`}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowLyricsSheet(true)}
+                    aria-label="Expand full lyrics"
+                    className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full text-white/75 hover:text-white shrink-0"
+                  >
+                    <Maximize2 className="w-4 h-4" />
+                  </button>
                 </div>
 
-                <div className="flex-1 min-h-0 rounded-3xl bg-[#12071F]/55 border border-[#FF5CB8]/25 backdrop-blur-2xl flex flex-col overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.65)]">
-                  <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/10 shrink-0">
-                    <div className="flex items-center gap-2 text-xs font-medium text-fuchsia-200">
-                      <MessageSquareQuote className="w-4 h-4 text-[#FF6EC7]" />
-                      <span>Synchronized Lyrics</span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={handleRetryLyrics}
-                        aria-label="Refresh lyrics"
-                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 ${lyricsLoading ? 'animate-spin' : ''}`} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowLyricsSheet(true)}
-                        aria-label="Expand full lyrics"
-                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full text-[#FF6EC7] hover:bg-white/10 transition-colors"
-                      >
-                        <Maximize2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="flex-1 overflow-y-auto px-4 py-3">
-                    {lyricsLoading ? (
-                      <div className="h-full flex flex-col items-center justify-center text-center gap-2.5 text-zinc-400">
-                        <RefreshCw className="w-5 h-5 animate-spin text-[#FF6EC7]" />
-                        <p className="text-xs">Searching synchronized lyrics...</p>
-                      </div>
-                    ) : lyrics?.syncedLines.length ? (
-                      <div className="space-y-2.5 py-1">
-                        {lyrics.syncedLines.map((line, idx) => {
-                          const isActive = idx === activeLyricIndex;
-                          const isPast = activeLyricIndex >= 0 && idx < activeLyricIndex;
-                          return (
-                            <button
-                              key={`${line.timeMs}-${idx}`}
-                              ref={(el) => {
-                                if (el) inlineLineRefs.current.set(idx, el);
-                                else inlineLineRefs.current.delete(idx);
-                              }}
-                              type="button"
-                              onClick={() => onSeek(line.timeMs / 1000)}
-                              className={`w-full text-left py-1 px-2 rounded-xl transition-all duration-300 ${
-                                isActive
-                                  ? 'text-lg sm:text-xl font-display font-bold text-[#FF6EC7] bg-[#FF2E93]/12'
-                                  : isPast
-                                    ? 'text-sm font-medium text-zinc-400/70 hover:text-zinc-200'
-                                    : 'text-sm font-medium text-zinc-200/80 hover:text-white'
-                              }`}
-                            >
-                              {line.text}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ) : lyrics?.plainLyrics ? (
-                      <div className="text-sm leading-relaxed text-zinc-200 whitespace-pre-line py-1">
-                        {lyrics.plainLyrics}
-                      </div>
-                    ) : lyrics?.instrumental ? (
-                      <div className="h-full flex flex-col items-center justify-center text-center gap-1.5 text-zinc-300">
-                        <Music2 className="w-7 h-7 text-[#FF6EC7]" />
-                        <p className="text-sm font-medium">Instrumental Recording</p>
-                        <p className="text-xs text-zinc-400">No vocals detected for this track.</p>
-                      </div>
-                    ) : (
-                      <div className="h-full flex flex-col items-center justify-center text-center gap-2.5">
-                        <MessageSquareQuote className="w-7 h-7 text-zinc-500" />
-                        <p className="text-xs text-zinc-300">Lyrics unavailable for this track</p>
+                <div className="flex-1 min-h-0 flex flex-col justify-center gap-2 text-center px-1">
+                  {lyricsLoading ? (
+                    <p className="text-base text-white/75">Searching synchronized lyrics...</p>
+                  ) : fullscreenLines.length > 0 ? (
+                    <>
+                      {previousSpotlightLine && (
                         <button
                           type="button"
-                          onClick={handleRetryLyrics}
-                          className="min-h-[38px] px-4 rounded-full bg-[#FF2E93]/20 hover:bg-[#FF2E93]/30 border border-[#FF5CB8]/40 text-xs font-semibold text-[#FF6EC7] inline-flex items-center gap-1.5"
+                          onClick={() => onSeek(previousSpotlightLine.timeMs / 1000)}
+                          className="w-full text-2xl leading-8 text-white/50 line-clamp-2"
                         >
-                          <RefreshCw className="w-3.5 h-3.5" />
-                          <span>Retry Lyrics</span>
+                          {previousSpotlightLine.text}
                         </button>
-                      </div>
-                    )}
-                  </div>
+                      )}
+                      {spotlightLine && (
+                        <button
+                          key={`${spotlightLine.timeMs}-${spotlightIndex}`}
+                          type="button"
+                          onClick={() => onSeek(spotlightLine.timeMs / 1000)}
+                          className={`w-full text-[34px] leading-10 font-bold text-white line-clamp-2 ${
+                            animationsEnabled ? 'lyric-line-enter' : ''
+                          }`}
+                        >
+                          {spotlightLine.text}
+                        </button>
+                      )}
+                      {nextSpotlightLine && (
+                        <button
+                          type="button"
+                          onClick={() => onSeek(nextSpotlightLine.timeMs / 1000)}
+                          className="w-full text-2xl leading-8 text-white/70 line-clamp-2"
+                        >
+                          {nextSpotlightLine.text}
+                        </button>
+                      )}
+                    </>
+                  ) : lyrics?.plainLyrics ? (
+                    <p className="text-xl leading-8 text-white whitespace-pre-line line-clamp-5">
+                      {lyrics.plainLyrics}
+                    </p>
+                  ) : (
+                    <p className="text-lg text-white/75">
+                      {lyrics?.instrumental ? 'Instrumental track' : 'Lyrics unavailable'}
+                    </p>
+                  )}
                 </div>
               </div>
             )}
           </div>
         )}
 
-        {/* Lower Section: Song Info, Optional Classic/Vinyl Lyric Strip, Seek, 5 Controls, Audio Output & Floating Nav */}
-        <div className="space-y-2.5 pt-1.5 shrink-0">
-          {/* Song Title (White), Artist (Neon Pink), Music Source Indicator, Favorite & More */}
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
-                {song.title}
-              </h2>
-              <p className="text-sm font-semibold text-[#FF6EC7] truncate mt-0.5">
-                {song.artist}
-              </p>
-              <p className="text-xs text-purple-200/75 truncate mt-0.5">
-                {sourceIndicator} · {song.album}
-              </p>
-            </div>
-
-            {!usesSideRail && (
+        <div className="space-y-1.5 pt-1 shrink-0">
+          {layout === 'classic' && (
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <h2 className="text-2xl font-bold tracking-tight text-white truncate">
+                  {song.title}
+                </h2>
+                <p className="text-sm text-white/75 truncate mt-0.5">
+                  {song.artist}
+                </p>
+                <p className="text-xs text-white/70 truncate mt-0.5">
+                  {sourceIndicator} · {song.album}
+                </p>
+              </div>
               <div className="flex items-center shrink-0">
                 <button
                   type="button"
@@ -596,114 +594,63 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                       ? `Remove ${song.title} from Favorites`
                       : `Favorite ${song.title}`
                   }
-                  className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border backdrop-blur-xl transition-transform active:scale-95 ${
-                    isFavorite
-                      ? 'bg-[#FF2E93]/22 border-[#FF5CB8]/45 text-[#FF6EC7]'
-                      : 'bg-white/[0.08] border-white/[0.14] text-zinc-200 hover:bg-white/[0.15]'
-                  }`}
+                  className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full text-white/85 hover:bg-white/10"
                 >
                   <Heart className={`w-5 h-5 ${isFavorite ? 'fill-current' : ''}`} />
                 </button>
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
-          {/* Classic & Vinyl modes show compact synced lyric preview bar */}
           {showInlineLyricStrip && (
             <button
               type="button"
               onClick={() => setShowLyricsSheet(true)}
               aria-label="Open synchronized lyrics"
-              className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl bg-[#140A20]/55 hover:bg-[#140A20]/75 border border-white/[0.14] backdrop-blur-xl flex items-center justify-between gap-3 text-left transition-colors"
+              className="w-full min-h-[44px] flex items-center justify-between gap-3 text-left text-white/75 hover:text-white transition-colors"
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                <MessageSquareQuote
-                  className={`w-4 h-4 shrink-0 ${
-                    activeLyricIndex >= 0 ? 'text-[#FF6EC7]' : 'text-zinc-400'
-                  }`}
-                />
-                <span
-                  className={`text-sm font-medium truncate ${
-                    activeLyricIndex >= 0 ? 'text-pink-100' : 'text-zinc-300'
-                  }`}
-                >
-                  {inlineLyricPreview}
-                </span>
+                <MessageSquareQuote className="w-4 h-4 shrink-0" />
+                <span className="text-sm truncate">{inlineLyricPreview}</span>
               </div>
-              <AudioReactiveVisualizer
-                isPlaying={isPlaying}
-                animationsEnabled={animationsEnabled}
-                getFrequencyBands={getFrequencyBands}
-              />
-              <ChevronRight className="w-4 h-4 text-[#FF6EC7] shrink-0" />
+              <ChevronRight className="w-4 h-4 shrink-0" />
             </button>
           )}
 
-          {/* Seekable Progress Bar + Timestamps */}
-          <div className="space-y-1">
-            <input
-              type="range"
-              min={0}
-              max={Math.max(1, Math.floor(duration))}
-              value={Math.min(duration, Math.floor(currentTime))}
-              onChange={(e) => onSeek(Number(e.target.value))}
-              aria-label="Seek playback position"
-              className="w-full accent-[#FF2E93] cursor-pointer h-1.5 bg-white/15 rounded-full"
-              style={{
-                background: `linear-gradient(to right, #FF2E93 ${progressPct}%, rgba(255,255,255,0.18) ${progressPct}%)`,
-              }}
-            />
-            <div className="flex items-center justify-between text-xs font-mono tabular-nums text-zinc-300">
+          <div className="space-y-0.5">
+            <div className="relative flex h-10 items-center">
+              <div className="h-1 w-full overflow-hidden rounded-full bg-white/30">
+                <div
+                  className="h-full rounded-full bg-white"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={Math.max(1, Math.floor(duration))}
+                value={Math.min(duration, Math.floor(currentTime))}
+                onChange={(e) => onSeek(Number(e.target.value))}
+                aria-label="Seek playback position"
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              />
+            </div>
+            <div className="flex items-center justify-between text-xs font-mono tabular-nums text-white/75">
               <span>{formatDuration(currentTime)}</span>
-              {usesSideRail && (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={onToggleShuffle}
-                    aria-label={shuffle ? 'Disable Shuffle' : 'Enable Shuffle'}
-                    aria-pressed={shuffle}
-                    className={`min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full transition-colors ${
-                      shuffle
-                        ? 'text-[#FF6EC7] bg-[#FF2E93]/20'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    <Shuffle className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onCycleRepeat}
-                    aria-label={`Repeat mode: ${repeatMode}`}
-                    className={`min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full transition-colors ${
-                      repeatMode !== 'off'
-                        ? 'text-[#FF6EC7] bg-[#FF2E93]/20'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    {repeatMode === 'one' ? (
-                      <Repeat1 className="w-4 h-4" />
-                    ) : (
-                      <Repeat className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
-              )}
               <span>{formatDuration(duration)}</span>
             </div>
           </div>
 
-          {/* 5 Circular Glass Playback Controls (Shuffle · Previous · Glowing Play/Pause · Next · Repeat) */}
-          {!usesSideRail && (
-            <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-1">
               <button
                 type="button"
                 onClick={onToggleShuffle}
                 aria-label={shuffle ? 'Disable Shuffle' : 'Enable Shuffle'}
                 aria-pressed={shuffle}
-                className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border backdrop-blur-xl transition-transform active:scale-95 ${
+                className={`min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full transition-colors active:scale-95 ${
                   shuffle
-                    ? 'text-[#FF6EC7] bg-[#FF2E93]/22 border-[#FF5CB8]/45'
-                    : 'text-zinc-300 bg-white/[0.08] border-white/[0.14] hover:bg-white/[0.15]'
+                    ? 'text-white'
+                    : 'text-white/75 hover:text-white'
                 }`}
               >
                 <Shuffle className="w-4 h-4" />
@@ -713,7 +660,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                 type="button"
                 onClick={onPrev}
                 aria-label="Previous track"
-                className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full bg-white/[0.08] border border-white/[0.14] text-[#FF6EC7] hover:bg-white/[0.15] transition-transform active:scale-95"
+                className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full text-white hover:bg-white/10 transition-transform active:scale-95"
               >
                 <SkipBack className="w-5 h-5 fill-current" />
               </button>
@@ -722,7 +669,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                 type="button"
                 onClick={onTogglePlay}
                 aria-label={isPlaying ? 'Pause playback' : 'Start playback'}
-                className="w-16 h-16 flex items-center justify-center rounded-full bg-[#FF2E93] text-white hover:bg-[#FF5CB8] transition-transform active:scale-95 shadow-[0_0_30px_rgba(255,46,147,0.55)] border border-[#FF85C8]/60"
+                className="w-[72px] h-[72px] flex items-center justify-center rounded-full bg-white text-[#1C1424] transition-transform active:scale-95"
               >
                 {isPlaying ? (
                   <Pause className="w-7 h-7 fill-current" />
@@ -735,7 +682,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                 type="button"
                 onClick={onNext}
                 aria-label="Next track"
-                className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full bg-white/[0.08] border border-white/[0.14] text-[#FF6EC7] hover:bg-white/[0.15] transition-transform active:scale-95"
+                className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full text-white hover:bg-white/10 transition-transform active:scale-95"
               >
                 <SkipForward className="w-5 h-5 fill-current" />
               </button>
@@ -744,10 +691,10 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                 type="button"
                 onClick={onCycleRepeat}
                 aria-label={`Repeat mode: ${repeatMode}`}
-                className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border backdrop-blur-xl transition-transform active:scale-95 ${
+                className={`min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full transition-colors active:scale-95 ${
                   repeatMode !== 'off'
-                    ? 'text-[#FF6EC7] bg-[#FF2E93]/22 border-[#FF5CB8]/45'
-                    : 'text-zinc-300 bg-white/[0.08] border-white/[0.14] hover:bg-white/[0.15]'
+                    ? 'text-white'
+                    : 'text-white/75 hover:text-white'
                 }`}
               >
                 {repeatMode === 'one' ? (
@@ -756,8 +703,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                   <Repeat className="w-4 h-4" />
                 )}
               </button>
-            </div>
-          )}
+          </div>
 
           {/* Compact Centered Audio Output Button (Bottom volume slider removed) */}
           <div className="flex justify-center">
@@ -765,73 +711,70 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               type="button"
               onClick={() => setShowOutputSheet(true)}
               aria-label="Audio output and device routing"
-              className={`min-h-[38px] px-4 rounded-full bg-[#140A20]/60 hover:bg-[#140A20]/80 border backdrop-blur-xl inline-flex items-center gap-2 text-xs font-medium text-white transition-transform active:scale-95 ${
-                hasExternalOutput ? 'border-[#FF5CB8]/45' : 'border-white/[0.14]'
-              }`}
+              className="min-h-[48px] px-4 rounded-full inline-flex items-center gap-2 text-sm font-medium text-white/75 hover:text-white transition-colors active:scale-95"
             >
               {hasExternalOutput ? (
-                <Headphones className="w-3.5 h-3.5 text-[#FF6EC7]" />
+                <Headphones className="w-4 h-4" />
               ) : (
-                <Speaker className="w-3.5 h-3.5 text-[#FF6EC7]" />
+                <Speaker className="w-4 h-4" />
               )}
               <span className="truncate max-w-[240px]">{outputButtonText}</span>
             </button>
           </div>
 
-          {/* Floating Glass Bottom Navigation Bar: Home · Playlists · Library · Search */}
           <nav
             aria-label="Player navigation"
-            className="grid grid-cols-4 gap-1 p-1 rounded-full bg-[#0E0618]/85 border border-white/[0.14] backdrop-blur-2xl shadow-2xl"
+            className="grid grid-cols-4 gap-1 border-t border-white/25 pt-1"
           >
             <button
               type="button"
               onClick={() => navigateOrClose('home')}
-              className={`min-h-[44px] rounded-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
                 activeTab === 'home'
-                  ? 'bg-[#FF2E93]/20 text-white'
-                  : 'text-zinc-400 hover:text-white'
+                  ? 'text-white'
+                  : 'text-white/70 hover:text-white'
               }`}
             >
-              <Home className={`w-4 h-4 ${activeTab === 'home' ? 'text-[#FF6EC7]' : ''}`} />
+              <Home className="w-4 h-4" />
               <span>Home</span>
             </button>
 
             <button
               type="button"
               onClick={() => navigateOrClose('library')}
-              className={`min-h-[44px] rounded-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
                 activeTab === 'library'
-                  ? 'bg-[#FF2E93]/20 text-white'
-                  : 'text-zinc-400 hover:text-white'
+                  ? 'text-white'
+                  : 'text-white/70 hover:text-white'
               }`}
             >
-              <ListMusic className={`w-4 h-4 ${activeTab === 'library' ? 'text-[#FF6EC7]' : ''}`} />
+              <ListMusic className="w-4 h-4" />
               <span>Playlists</span>
             </button>
 
             <button
               type="button"
               onClick={() => navigateOrClose('local')}
-              className={`min-h-[44px] rounded-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
                 activeTab === 'local'
-                  ? 'bg-[#FF2E93]/20 text-white'
-                  : 'text-zinc-400 hover:text-white'
+                  ? 'text-white'
+                  : 'text-white/70 hover:text-white'
               }`}
             >
-              <Library className={`w-4 h-4 ${activeTab === 'local' ? 'text-[#FF6EC7]' : ''}`} />
+              <Library className="w-4 h-4" />
               <span>Library</span>
             </button>
 
             <button
               type="button"
               onClick={() => navigateOrClose('search')}
-              className={`min-h-[44px] rounded-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
                 activeTab === 'search'
-                  ? 'bg-[#FF2E93]/20 text-white'
-                  : 'text-zinc-400 hover:text-white'
+                  ? 'text-white'
+                  : 'text-white/70 hover:text-white'
               }`}
             >
-              <Search className={`w-4 h-4 ${activeTab === 'search' ? 'text-[#FF6EC7]' : ''}`} />
+              <Search className="w-4 h-4" />
               <span>Search</span>
             </button>
           </nav>
@@ -1342,227 +1285,78 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   );
 };
 
-interface AlbumArtWithReflectionProps {
-  artwork: string;
-  album: string;
-  sizeClass: string;
-  glowColor: string;
-}
-
-const AlbumArtWithReflection: React.FC<AlbumArtWithReflectionProps> = ({
-  artwork,
-  album,
-  sizeClass,
-  glowColor,
-}) => (
-  <div className={`relative ${sizeClass} flex flex-col items-center`}>
-    <div
-      aria-hidden="true"
-      className="absolute -inset-4 rounded-[36px] opacity-40 blur-2xl pointer-events-none transition-colors duration-700"
-      style={{ background: glowColor }}
-    />
-    <div className="relative w-full aspect-square rounded-3xl overflow-hidden border border-white/15 bg-zinc-950 shadow-[0_26px_70px_rgba(0,0,0,0.88)]">
-      <img
-        src={artwork}
-        alt={`${album} cover`}
-        referrerPolicy="no-referrer"
-        className="w-full h-full object-cover"
-      />
-      <div className="absolute inset-0 ring-1 ring-inset ring-white/12 rounded-3xl pointer-events-none" />
-    </div>
-    <div
-      aria-hidden="true"
-      className="relative w-[92%] h-7 mt-1 rounded-b-3xl overflow-hidden opacity-25 pointer-events-none select-none"
-    >
-      <img
-        src={artwork}
-        alt=""
-        referrerPolicy="no-referrer"
-        className="w-full h-full object-cover object-bottom scale-y-[-1] blur-[1.5px]"
-      />
-      <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-black/75 to-black" />
-    </div>
-  </div>
-);
-
 interface VinylTurntableProps {
-  artwork: string;
-  album: string;
   isPlaying: boolean;
   animationsEnabled: boolean;
-  glowColor: string;
-  secondaryGlowColor: string;
+  labelColor: string;
 }
 
 const VinylTurntable: React.FC<VinylTurntableProps> = ({
-  artwork,
-  album,
   isPlaying,
   animationsEnabled,
-  glowColor,
-  secondaryGlowColor,
+  labelColor,
 }) => (
   <div
     className="relative mx-auto flex items-center justify-center select-none"
-    style={{ width: 'min(78vw, 36vh, 336px)', aspectRatio: '1.06 / 1' }}
+    style={{ width: 'min(86vw, 40vh, 340px)', aspectRatio: '1 / 1' }}
   >
-    {/* Dynamic artwork atmospheric platter halo */}
-    <div
-      aria-hidden="true"
-      className={`absolute -inset-4 rounded-[44px] blur-3xl pointer-events-none transition-opacity duration-700 ${
-        isPlaying ? 'opacity-50' : 'opacity-22'
-      }`}
-      style={{
-        background: `radial-gradient(circle at 44% 50%, ${glowColor}, ${secondaryGlowColor} 58%, transparent 80%)`,
-      }}
-    />
-
-    {/* Brushed Anodized Obsidian Turntable Plinth */}
-    <div
-      className="relative w-full h-full rounded-[30px] sm:rounded-[34px] border border-white/[0.14] shadow-[0_28px_72px_rgba(0,0,0,0.92),inset_0_1px_0_rgba(255,255,255,0.14)] overflow-hidden"
-      style={{
-        background:
-          'linear-gradient(145deg, #1b1126 0%, #0b0612 50%, #140b20 100%)',
-      }}
-    >
-      {/* Subtle brushed-metal horizontal grain */}
+    <div className="relative w-full h-full">
       <div
         aria-hidden="true"
-        className="absolute inset-0 opacity-[0.07] pointer-events-none"
+        className="absolute inset-0 rounded-full bg-[#16121C]"
         style={{
-          backgroundImage:
-            'repeating-linear-gradient(0deg, rgba(255,255,255,0.5) 0px, transparent 1px, transparent 3px)',
+          boxShadow: '0 16px 40px rgba(0,0,0,0.22)',
         }}
       />
 
-      {/* Precision corner chassis screws */}
-      <span aria-hidden="true" className="absolute top-3 left-3 w-1.5 h-1.5 rounded-full bg-white/25 ring-1 ring-black/60" />
-      <span aria-hidden="true" className="absolute top-3 right-3 w-1.5 h-1.5 rounded-full bg-white/25 ring-1 ring-black/60" />
-      <span aria-hidden="true" className="absolute bottom-3 left-3 w-1.5 h-1.5 rounded-full bg-white/25 ring-1 ring-black/60" />
-      <span aria-hidden="true" className="absolute bottom-3 right-3 w-1.5 h-1.5 rounded-full bg-white/25 ring-1 ring-black/60" />
-
-      {/* Speed & Pitch Strobe Indicator (Static solid glow when active, no decorative blink) */}
       <div
-        aria-hidden="true"
-        className="absolute bottom-3.5 left-4 flex items-center gap-1.5 pointer-events-none"
-      >
-        <span
-          className={`w-1.5 h-3 rounded-full transition-all duration-300 ${
-            isPlaying
-              ? 'bg-[#FF4FA3] shadow-[0_0_8px_#FF4FA3]'
-              : 'bg-zinc-600'
-          }`}
-        />
-        <span className="text-[9px] font-mono tracking-[0.16em] text-zinc-400 uppercase">
-          33⅓
-        </span>
-      </div>
-
-      {/* Machined Stroboscopic Platter Well (centered at 47%, 50%) */}
-      <div
-        className="absolute top-1/2 -translate-y-1/2 rounded-full flex items-center justify-center shadow-[0_14px_34px_rgba(0,0,0,0.9),inset_0_4px_14px_rgba(0,0,0,0.95)] border border-white/[0.12]"
+        className="absolute inset-0 rounded-full flex items-center justify-center"
         style={{
-          left: '3.8%',
-          width: '81.1%',
-          height: '86%',
           background:
-            'radial-gradient(circle at center, #060409 76%, #241b2e 94%, #100b17 100%)',
+            'radial-gradient(circle, #16121C 0%, #16121C 99%, transparent 100%)',
         }}
       >
-        {/* Strobe perimeter ticks */}
         <div
           aria-hidden="true"
-          className="absolute inset-[2px] rounded-full opacity-55 pointer-events-none"
+          className="absolute inset-0 rounded-full opacity-60 pointer-events-none"
           style={{
             background:
-              'repeating-conic-gradient(from 0deg, rgba(255,255,255,0.28) 0deg 1.4deg, transparent 1.4deg 5deg)',
-            WebkitMaskImage:
-              'radial-gradient(circle, transparent 67%, black 68%, black 70.5%, transparent 71.5%)',
-            maskImage:
-              'radial-gradient(circle, transparent 67%, black 68%, black 70.5%, transparent 71.5%)',
+              'repeating-radial-gradient(circle, transparent 0 3px, rgba(255,255,255,0.055) 3.5px 4px)',
           }}
         />
 
-        {/* Spinning Multi-Band Vinyl LP Record */}
         <div
           data-testid="vinyl-disc"
           data-playing={isPlaying ? 'true' : 'false'}
-          className={`relative w-[91%] h-[91%] rounded-full border border-white/15 flex items-center justify-center shadow-[0_10px_28px_rgba(0,0,0,0.88)] ${
+          className={`relative w-[96%] h-[96%] rounded-full flex items-center justify-center ${
             animationsEnabled ? 'vinyl-disc' : ''
           } ${isPlaying ? 'vinyl-disc-playing' : 'vinyl-disc-paused'}`}
           style={{
             background:
-              'radial-gradient(circle at center, #09080c 47%, #141118 49.5%, #07060a 51.5%, transparent 52%), repeating-radial-gradient(circle at center, #08070b 0px, #08070b 2.2px, #1a1621 3px, #0a090e 4.2px)',
+              'repeating-radial-gradient(circle at center, #16121C 0px, #16121C 3px, #211d27 3.5px, #16121C 4px)',
           }}
         >
-          {/* Pressed LP track band rings */}
           <div
             aria-hidden="true"
-            className="absolute inset-[13%] rounded-full border border-black/80 shadow-[0_0_0_1px_rgba(255,255,255,0.04)] pointer-events-none"
+            className="absolute inset-[14%] rounded-full border border-white/[0.06] pointer-events-none"
           />
           <div
             aria-hidden="true"
-            className="absolute inset-[22%] rounded-full border border-black/80 shadow-[0_0_0_1px_rgba(255,255,255,0.05)] pointer-events-none"
-          />
-
-          {/* Anisotropic Dual Light Sheen across grooves */}
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 rounded-full opacity-55 pointer-events-none"
-            style={{
-              background:
-                'conic-gradient(from 32deg, transparent 0deg, rgba(255,110,199,0.22) 28deg, rgba(255,255,255,0.16) 44deg, transparent 74deg, transparent 178deg, rgba(255,255,255,0.15) 210deg, rgba(255,46,147,0.18) 230deg, transparent 260deg)',
-            }}
+            className="absolute inset-[25%] rounded-full border border-white/[0.06] pointer-events-none"
           />
 
-          {/* Glossy Run-Out Deadwax Zone */}
           <div
-            aria-hidden="true"
-            className="absolute w-[52%] h-[52%] rounded-full border border-white/[0.06] pointer-events-none"
-            style={{
-              background:
-                'radial-gradient(circle, rgba(255,255,255,0.05) 0%, rgba(12,10,16,0.92) 72%, rgba(8,7,11,0.98) 100%)',
-            }}
-          />
-
-          {/* Center Picture Label + Machined Spindle */}
-          <div className="relative w-[42%] h-[42%] rounded-full overflow-hidden border-[3px] border-[#191520] shadow-[0_4px_14px_rgba(0,0,0,0.8)]">
-            <img
-              src={artwork}
-              alt={`${album} vinyl center`}
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
+            className="relative w-[40%] h-[40%] rounded-full"
+            style={{ backgroundColor: labelColor }}
+          >
             <div
               aria-hidden="true"
-              className="absolute inset-1.5 rounded-full border border-white/20 pointer-events-none"
+              className="absolute inset-0 m-auto w-3 h-3 rounded-full bg-[#1C1424]"
             />
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 m-auto w-4 h-4 rounded-full shadow-[0_2px_6px_rgba(0,0,0,0.9)] flex items-center justify-center"
-              style={{
-                background:
-                  'radial-gradient(circle at 35% 35%, #f4f4f5, #a1a1aa 55%, #52525b 100%)',
-              }}
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-[#09060d] ring-1 ring-[#FF4FA3]/40" />
-            </div>
           </div>
         </div>
       </div>
 
-      {/* Arm Rest Cradle Post on Right Plinth */}
-      <div
-        aria-hidden="true"
-        className="absolute pointer-events-none"
-        style={{ left: '84.5%', top: '57%', transform: 'translate(-50%, -50%)' }}
-      >
-        <div className="w-3.5 h-3.5 rounded-full bg-zinc-900 border border-white/25 shadow flex items-center justify-center">
-          <span className="w-1.5 h-1.5 rounded-full bg-zinc-500" />
-        </div>
-      </div>
-
-      {/* Articulated Counterweighted S-Tonearm Assembly (Pivot at 84% x, 17% y) */}
       <svg
         aria-hidden="true"
         viewBox="0 0 106 100"
@@ -1607,7 +1401,7 @@ const VinylTurntable: React.FC<VinylTurntableProps> = ({
             stroke="rgba(255,255,255,0.28)"
             strokeWidth="0.5"
           />
-          <line x1="86" y1="8.5" x2="92" y2="8.5" stroke="#FF4FA3" strokeWidth="0.6" opacity="0.7" />
+          <line x1="86" y1="8.5" x2="92" y2="8.5" stroke="#d4d4d8" strokeWidth="0.6" opacity="0.7" />
 
           {/* S-Curved Metallic Tonearm Tube */}
           <path
@@ -1645,74 +1439,11 @@ const VinylTurntable: React.FC<VinylTurntableProps> = ({
               cx="0"
               cy="6"
               r="1.35"
-              fill={isPlaying ? '#FF4FA3' : '#71717a'}
+              fill={isPlaying ? '#f4f4f5' : '#71717a'}
             />
           </g>
         </g>
       </svg>
     </div>
-  </div>
-);
-
-interface VerticalControlRailProps {
-  isPlaying: boolean;
-  isFavorite: boolean;
-  songTitle: string;
-  onToggleFavorite: () => void;
-  onPrev: () => void;
-  onTogglePlay: () => void;
-  onNext: () => void;
-}
-
-const VerticalControlRail: React.FC<VerticalControlRailProps> = ({
-  isPlaying,
-  isFavorite,
-  songTitle,
-  onToggleFavorite,
-  onPrev,
-  onTogglePlay,
-  onNext,
-}) => (
-  <div className="flex flex-col items-center gap-2.5 p-2 rounded-full bg-[#140A20]/60 border border-white/[0.14] backdrop-blur-2xl shrink-0 shadow-2xl">
-    <button
-      type="button"
-      onClick={onToggleFavorite}
-      aria-label={isFavorite ? `Remove ${songTitle} from Favorites` : `Favorite ${songTitle}`}
-      className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full transition-transform active:scale-95 ${
-        isFavorite
-          ? 'bg-[#FF2E93]/25 text-[#FF6EC7]'
-          : 'bg-white/[0.08] hover:bg-white/[0.16] text-zinc-200'
-      }`}
-    >
-      <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
-    </button>
-    <button
-      type="button"
-      onClick={onPrev}
-      aria-label="Previous track"
-      className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-white/[0.08] hover:bg-white/[0.16] text-[#FF6EC7] transition-transform active:scale-95"
-    >
-      <SkipBack className="w-4 h-4 fill-current" />
-    </button>
-    <button
-      type="button"
-      onClick={onTogglePlay}
-      aria-label={isPlaying ? 'Pause playback' : 'Start playback'}
-      className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-full bg-[#FF2E93] text-white hover:bg-[#FF5CB8] transition-transform active:scale-95 shadow-[0_8px_24px_rgba(255,46,147,0.45)]"
-    >
-      {isPlaying ? (
-        <Pause className="w-5 h-5 fill-current" />
-      ) : (
-        <Play className="w-5 h-5 fill-current ml-0.5" />
-      )}
-    </button>
-    <button
-      type="button"
-      onClick={onNext}
-      aria-label="Next track"
-      className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-white/[0.08] hover:bg-white/[0.16] text-[#FF6EC7] transition-transform active:scale-95"
-    >
-      <SkipForward className="w-4 h-4 fill-current" />
-    </button>
   </div>
 );

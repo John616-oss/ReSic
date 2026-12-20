@@ -2,7 +2,6 @@ package com.resic.music.presentation.player
 
 import android.content.Context
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -83,7 +82,6 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -117,6 +115,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.resic.music.domain.model.AppSettings
@@ -142,7 +141,6 @@ import com.resic.music.service.YouTubePlayerCommand
 import com.resic.music.service.isYouTubeUri
 import com.resic.music.utils.ArtworkColorExtractor
 import com.resic.music.utils.ArtworkPalette
-import com.resic.music.utils.LrcParser
 import com.resic.music.utils.TimeFormatter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -153,6 +151,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -178,6 +177,30 @@ class PlayerViewModel @Inject constructor(
     private val audioOutputManager: AudioOutputManager
 ) : ViewModel() {
     val playbackState: StateFlow<PlaybackUiState> = playbackController.state
+    val nowPlayingState: StateFlow<PlaybackUiState> = playbackController.state
+        .map { it.copy(positionMs = 0L, durationMs = 0L) }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            playbackController.state.value.copy(positionMs = 0L, durationMs = 0L)
+        )
+    val playbackPositionMs: StateFlow<Long> = playbackController.state
+        .map { it.positionMs }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            playbackController.state.value.positionMs
+        )
+    val playbackDurationMs: StateFlow<Long> = playbackController.state
+        .map { it.durationMs }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            playbackController.state.value.durationMs
+        )
     val youTubeCommands: SharedFlow<YouTubePlayerCommand> = playbackController.youTubeCommands
     val audioOutputState: StateFlow<AudioOutputUiState> = audioOutputManager.state
     val settings = settingsRepository.observeSettings()
@@ -291,14 +314,14 @@ fun NowPlayingScreen(
     onOpenEqualizer: () -> Unit = {},
     viewModel: PlayerViewModel = hiltViewModel()
 ) {
-    val playback by viewModel.playbackState.collectAsState()
-    val settings by viewModel.settings.collectAsState()
-    val favoriteIds by viewModel.favoriteIds.collectAsState()
-    val playlists by viewModel.playlists.collectAsState()
-    val lyrics by viewModel.lyrics.collectAsState()
-    val lyricsLoading by viewModel.lyricsLoading.collectAsState()
-    val palette by viewModel.palette.collectAsState()
-    val audioOutput by viewModel.audioOutputState.collectAsState()
+    val playback by viewModel.nowPlayingState.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val lyrics by viewModel.lyrics.collectAsStateWithLifecycle()
+    val lyricsLoading by viewModel.lyricsLoading.collectAsStateWithLifecycle()
+    val palette by viewModel.palette.collectAsStateWithLifecycle()
+    val audioOutput by viewModel.audioOutputState.collectAsStateWithLifecycle()
     val song = playback.currentSong ?: return
 
     LaunchedEffect(Unit) {
@@ -307,50 +330,10 @@ fun NowPlayingScreen(
 
     val isFavorite = song.id in favoriteIds
     val layout = settings.nowPlayingLayout
-    val usesSideRail = layout == NowPlayingLayout.CLASSIC
-    val showInlineLyricStrip = layout == NowPlayingLayout.CLASSIC || layout == NowPlayingLayout.VINYL
-
-    val animatedPrimaryBg by animateColorAsState(
-        targetValue = palette.primary,
-        animationSpec = tween(durationMillis = if (settings.animationsEnabled) 650 else 0),
-        label = "primaryBg"
-    )
-    val animatedSecondaryBg by animateColorAsState(
-        targetValue = palette.secondary,
-        animationSpec = tween(durationMillis = if (settings.animationsEnabled) 650 else 0),
-        label = "secondaryBg"
-    )
-
-    val activeLyricIndex = remember(lyrics, playback.positionMs) {
-        val synced = lyrics?.syncedLines.orEmpty()
-        if (synced.isEmpty()) -1 else LrcParser.findActiveIndex(synced, playback.positionMs)
+    val fallbackPalette = remember(song.title, song.artist) {
+        ArtworkColorExtractor.fallbackFor("${song.title} ${song.artist}")
     }
-
-    val inlineLyricPreview = remember(lyricsLoading, lyrics, activeLyricIndex) {
-        when {
-            lyricsLoading -> "Syncing lyrics..."
-            lyrics == null -> "Tap to open lyrics"
-            lyrics!!.syncedLines.isNotEmpty() -> {
-                lyrics!!.syncedLines.getOrNull(activeLyricIndex)?.text
-                    ?: lyrics!!.syncedLines.first().text
-            }
-            lyrics!!.instrumental -> "Instrumental track"
-            !lyrics!!.plainLyrics.isNullOrBlank() -> {
-                lyrics!!.plainLyrics!!.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
-                    ?: "View synchronized lyrics"
-            }
-            else -> "Lyrics unavailable for this track"
-        }
-    }
-
-    val sourceLabel = remember(song) {
-        if (song.isYouTubeUri()) {
-            "YouTube Music · Streaming"
-        } else {
-            val fmt = song.mimeType.substringAfter('/').uppercase().ifBlank { "AUDIO" }
-            "Local Device · $fmt"
-        }
-    }
+    val backdropPalette = if (settings.dynamicArtworkBackground) palette else fallbackPalette
 
     val outputButtonLabel = remember(audioOutput.activeDeviceName) {
         if (audioOutput.activeDeviceName.equals("This Device", ignoreCase = true) ||
@@ -372,15 +355,12 @@ fun NowPlayingScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF040208))
+            .background(Color(0xFF100C1C))
     ) {
-        // Full-Screen Dynamic / Artwork Atmospheric Backdrop (Moon, Cityscape, Sakura, Blurred Art)
         CinematicDynamicBackdrop(
-            artworkUri = song.artworkUri,
-            primaryColor = animatedPrimaryBg,
-            secondaryColor = animatedSecondaryBg,
-            layout = layout,
-            dynamicArtworkBackground = settings.dynamicArtworkBackground,
+            primaryColor = backdropPalette.primary,
+            secondaryColor = backdropPalette.secondary,
+            accentColor = backdropPalette.accent,
             animationsEnabled = settings.animationsEnabled
         )
 
@@ -389,10 +369,9 @@ fun NowPlayingScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Transparent Floating Header with ReSic Logo, App Name, Minimize, Appearance & More
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -400,14 +379,9 @@ fun NowPlayingScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ScaleGlassCircleButton(
-                        size = 42.dp,
-                        background = GlassSurface,
-                        border = GlassBorder,
-                        onClick = onClose
-                    ) {
+                    IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
                         Icon(
                             Icons.Rounded.KeyboardArrowDown,
                             contentDescription = "Minimize player",
@@ -415,43 +389,40 @@ fun NowPlayingScreen(
                             modifier = Modifier.size(22.dp)
                         )
                     }
-                    ReSicLogoHeader()
+                    Text(
+                        text = "NOW PLAYING",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.75f),
+                        letterSpacing = 1.4.sp
+                    )
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier
-                            .heightIn(min = 42.dp)
-                            .clip(CircleShape)
-                            .background(GlassSurface)
-                            .border(1.dp, GlassBorder, CircleShape)
+                            .heightIn(min = 48.dp)
                             .clickable { showLayoutDialog = true }
-                            .padding(horizontal = 12.dp),
+                            .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
                             Icons.Rounded.ViewQuilt,
                             contentDescription = "Appearance mode",
-                            tint = NeonPinkText,
+                            tint = Color.White.copy(alpha = 0.75f),
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = when (layout) {
                                 NowPlayingLayout.CLASSIC -> "Classic"
                                 NowPlayingLayout.VINYL -> "Vinyl"
-                                NowPlayingLayout.FULLSCREEN -> "Dynamic"
+                                NowPlayingLayout.FULLSCREEN -> "Fullscreen"
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = Color.White
                         )
                     }
-                    ScaleGlassCircleButton(
-                        size = 42.dp,
-                        background = GlassSurface,
-                        border = GlassBorder,
-                        onClick = { showMoreDialog = true }
-                    ) {
+                    IconButton(onClick = { showMoreDialog = true }, modifier = Modifier.size(48.dp)) {
                         Icon(
                             Icons.Rounded.MoreHoriz,
                             contentDescription = "More options",
@@ -470,12 +441,12 @@ fun NowPlayingScreen(
                     .padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
-                val railReserve = 66.dp
-                val artSize = min(
-                    if (usesSideRail) (maxWidth - railReserve).coerceAtLeast(160.dp) else maxWidth,
-                    (maxHeight - 24.dp).coerceAtLeast(160.dp)
-                ).coerceAtMost(300.dp)
-                val turntableWidth = min(maxWidth, (maxHeight * 1.04f)).coerceAtMost(326.dp)
+                val artSize = min(maxWidth, (maxHeight - 16.dp).coerceAtLeast(160.dp))
+                    .coerceAtMost(330.dp)
+                val turntableWidth = min(
+                    maxWidth,
+                    (maxHeight - 96.dp).coerceAtLeast(180.dp)
+                ).coerceAtMost(340.dp)
 
                 AnimatedContent(
                     targetState = Pair(song.id, layout),
@@ -486,479 +457,331 @@ fun NowPlayingScreen(
                     label = "stageTransition"
                 ) { _ ->
                     when (layout) {
-                        // MODE 01 – CLASSIC IMMERSION
                         NowPlayingLayout.CLASSIC -> {
-                            Row(
-                                modifier = Modifier.fillMaxSize(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    AlbumArtWithReflection(
-                                        artworkUri = song.artworkUri,
-                                        album = song.album,
-                                        artSize = artSize,
-                                        glowColor = animatedPrimaryBg
-                                    )
-                                }
-                                VerticalGlassControlRail(
-                                    isPlaying = playback.isPlaying,
-                                    isFavorite = isFavorite,
-                                    onToggleFavorite = { viewModel.toggleFavorite(song.id) },
-                                    onPrev = viewModel::previous,
-                                    onTogglePlay = viewModel::togglePlayPause,
-                                    onNext = viewModel::next
-                                )
-                            }
-                        }
-
-                        // MODE 02 – VINYL PLAY (Centered Audiophile Turntable Plinth)
-                        NowPlayingLayout.VINYL -> {
+                            val artShape = RoundedCornerShape(20.dp)
                             Box(
                                 modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
-                                TurntableDeck(
+                                ArtworkImage(
                                     artworkUri = song.artworkUri,
-                                    isPlaying = playback.isPlaying && settings.animationsEnabled,
-                                    tonearmEngaged = playback.isPlaying,
-                                    animationsEnabled = settings.animationsEnabled,
-                                    glowColor = animatedPrimaryBg,
-                                    secondaryGlowColor = animatedSecondaryBg,
-                                    deckWidth = turntableWidth
+                                    contentDescription = "${song.album} album cover",
+                                    shape = artShape,
+                                    modifier = Modifier
+                                        .size(artSize)
+                                        .shadow(
+                                            elevation = 16.dp,
+                                            shape = artShape,
+                                            ambientColor = Color.Black.copy(alpha = 0.45f),
+                                            spotColor = Color.Black.copy(alpha = 0.55f)
+                                        )
                                 )
                             }
                         }
 
-                        // MODE 03 – FULL-SCREEN DYNAMIC
-                        // Compact Artwork Pill + Floating Glassmorphism Lyrics Panel with Live Visualizer
-                        NowPlayingLayout.FULLSCREEN -> {
+                        NowPlayingLayout.VINYL -> {
                             Column(
                                 modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
                             ) {
-                                // Compact Album Art Badge + Visualizer Status Row
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 56.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .padding(horizontal = 52.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = song.title,
+                                            fontSize = 24.sp,
+                                            lineHeight = 29.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                        )
+                                        Text(
+                                            text = song.artist,
+                                            fontSize = 14.sp,
+                                            color = Color.White.copy(alpha = 0.78f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.toggleFavorite(song.id) },
+                                        modifier = Modifier
+                                            .align(Alignment.CenterEnd)
+                                            .size(48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isFavorite) {
+                                                Icons.Rounded.Favorite
+                                            } else {
+                                                Icons.Rounded.FavoriteBorder
+                                            },
+                                            contentDescription = if (isFavorite) {
+                                                "Remove ${song.title} from favorites"
+                                            } else {
+                                                "Add ${song.title} to favorites"
+                                            },
+                                            tint = Color.White,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                                TurntableDeck(
+                                    isPlaying = playback.isPlaying,
+                                    tonearmEngaged = playback.isPlaying,
+                                    animationsEnabled = settings.animationsEnabled,
+                                    labelColor = backdropPalette.accent,
+                                    deckWidth = turntableWidth
+                                )
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .background(GlassSurface)
-                                        .border(1.dp, GlassBorder, RoundedCornerShape(20.dp))
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        .heightIn(min = 48.dp)
+                                        .clickable { showLyricsDialog = true }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    LyricsPreviewText(
+                                        lyrics = lyrics,
+                                        loading = lyricsLoading,
+                                        positionMs = viewModel.playbackPositionMs,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "›",
+                                        fontSize = 28.sp,
+                                        color = Color.White.copy(alpha = 0.8f)
+                                    )
+                                }
+                            }
+                        }
+
+                        NowPlayingLayout.FULLSCREEN -> {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     ArtworkImage(
                                         artworkUri = song.artworkUri,
-                                        contentDescription = song.album,
+                                        contentDescription = "${song.album} album cover",
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier
-                                            .size(54.dp)
-                                            .shadow(14.dp, RoundedCornerShape(12.dp), ambientColor = NeonPink, spotColor = NeonPink)
+                                            .size(52.dp)
+                                            .shadow(8.dp, RoundedCornerShape(12.dp))
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = song.album,
-                                            style = MaterialTheme.typography.titleSmall,
+                                            text = song.title,
+                                            style = MaterialTheme.typography.titleMedium,
                                             color = Color.White,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = sourceLabel,
+                                            text = song.artist,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = NeonPinkText.copy(alpha = 0.90f),
+                                            color = Color.White.copy(alpha = 0.78f),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    AudioReactiveVisualizer(
-                                        isPlaying = playback.isPlaying,
-                                        animationsEnabled = settings.animationsEnabled
-                                    )
-                                }
-
-                                // Floating Glassmorphism Synchronized Lyrics Panel
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(26.dp))
-                                        .background(Color(0xFF12071F).copy(alpha = 0.56f))
-                                        .border(1.dp, NeonGlassBorder.copy(alpha = 0.35f), RoundedCornerShape(26.dp))
-                                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                                    IconButton(
+                                        onClick = { viewModel.toggleFavorite(song.id) },
+                                        modifier = Modifier.size(48.dp)
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.FormatQuote,
-                                                contentDescription = null,
-                                                tint = NeonPinkText,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = "Synchronized Lyrics",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = Color(0xFFF5D0FE)
-                                            )
-                                        }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            IconButton(
-                                                onClick = viewModel::retryLyrics,
-                                                modifier = Modifier.size(34.dp)
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.Refresh,
-                                                    contentDescription = "Refresh lyrics",
-                                                    tint = Color(0xFFD4D4D8),
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = { showLyricsDialog = true },
-                                                modifier = Modifier.size(34.dp)
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.OpenInFull,
-                                                    contentDescription = "Expand lyrics",
-                                                    tint = NeonPinkText,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                        }
+                                        Icon(
+                                            imageVector = if (isFavorite) {
+                                                Icons.Rounded.Favorite
+                                            } else {
+                                                Icons.Rounded.FavoriteBorder
+                                            },
+                                            contentDescription = if (isFavorite) {
+                                                "Remove ${song.title} from favorites"
+                                            } else {
+                                                "Add ${song.title} to favorites"
+                                            },
+                                            tint = Color.White,
+                                            modifier = Modifier.size(21.dp)
+                                        )
                                     }
-
-                                    HorizontalDivider(
-                                        color = Color.White.copy(alpha = 0.08f),
-                                        modifier = Modifier.padding(vertical = 6.dp)
-                                    )
-
-                                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                        LyricsStageContent(
-                                            lyrics = lyrics,
-                                            loading = lyricsLoading,
-                                            activeIndex = activeLyricIndex,
-                                            animateScroll = settings.animationsEnabled,
-                                            onSeekMs = viewModel::seekTo,
-                                            onRetry = viewModel::retryLyrics
+                                    IconButton(
+                                        onClick = viewModel::retryLyrics,
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Refresh,
+                                            contentDescription = "Refresh lyrics",
+                                            tint = Color.White.copy(alpha = 0.8f),
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { showLyricsDialog = true },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.OpenInFull,
+                                            contentDescription = "Expand lyrics",
+                                            tint = Color.White.copy(alpha = 0.8f),
+                                            modifier = Modifier.size(19.dp)
                                         )
                                     }
                                 }
+                                FullscreenLyricsSpotlight(
+                                    lyrics = lyrics,
+                                    loading = lyricsLoading,
+                                    positionMs = viewModel.playbackPositionMs,
+                                    animationsEnabled = settings.animationsEnabled,
+                                    onSeekMs = viewModel::seekTo,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                )
                             }
                         }
                     }
                 }
             }
 
-            // Lower Section: Song Info, Optional Classic/Vinyl Lyrics Strip, Progress, 5 Controls, Audio Output & Floating Nav
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // Song Title (White), Artist Name (Neon Pink), Music Source Indicator, Favorite & More
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = song.title,
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = song.artist,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = NeonPinkText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "$sourceLabel · ${song.album}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFC4B5FD).copy(alpha = 0.80f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    if (!usesSideRail) {
-                        Spacer(Modifier.width(10.dp))
-                        ScaleGlassCircleButton(
-                            size = 44.dp,
-                            background = if (isFavorite) NeonGlassBg else GlassSurface,
-                            border = if (isFavorite) NeonGlassBorder else GlassBorder,
-                            onClick = { viewModel.toggleFavorite(song.id) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (layout == NowPlayingLayout.CLASSIC) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = song.title,
+                                fontSize = 24.sp,
+                                lineHeight = 29.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = song.artist,
+                                fontSize = 14.sp,
+                                color = Color.White.copy(alpha = 0.78f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.toggleFavorite(song.id) },
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
-                                imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                contentDescription = "Favorite",
-                                tint = if (isFavorite) NeonPinkText else Color.White,
-                                modifier = Modifier.size(20.dp)
+                                imageVector = if (isFavorite) {
+                                    Icons.Rounded.Favorite
+                                } else {
+                                    Icons.Rounded.FavoriteBorder
+                                },
+                                contentDescription = if (isFavorite) {
+                                    "Remove ${song.title} from favorites"
+                                } else {
+                                    "Add ${song.title} to favorites"
+                                },
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
-                }
-
-                // Classic & Vinyl modes show compact synced lyric preview bar above progress
-                if (showInlineLyricStrip) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 42.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(GlassSurface)
-                            .border(1.dp, GlassBorder, RoundedCornerShape(16.dp))
+                            .heightIn(min = 48.dp)
                             .clickable { showLyricsDialog = true }
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.FormatQuote,
-                            contentDescription = "Lyrics",
-                            tint = if (activeLyricIndex >= 0) NeonPinkText else Color(0xFFA1A1AA),
+                            contentDescription = "Open synchronized lyrics",
+                            tint = Color.White.copy(alpha = 0.78f),
                             modifier = Modifier.size(18.dp)
                         )
-                        Text(
-                            text = inlineLyricPreview,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = if (activeLyricIndex >= 0) Color(0xFFFFE4F3) else Color(0xFFD4D4D8),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        LyricsPreviewText(
+                            lyrics = lyrics,
+                            loading = lyricsLoading,
+                            positionMs = viewModel.playbackPositionMs,
                             modifier = Modifier.weight(1f)
                         )
-                        AudioReactiveVisualizer(
-                            isPlaying = playback.isPlaying,
-                            animationsEnabled = settings.animationsEnabled
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = "Open full lyrics",
-                            tint = NeonPinkText,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                // Seekable Progress Bar + Current & Total Timestamps
-                Column {
-                    val totalMs = playback.durationMs.coerceAtLeast(1L)
-                    Slider(
-                        value = (playback.positionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f),
-                        onValueChange = { frac -> viewModel.seekTo((frac * totalMs).toLong()) },
-                        colors = SliderDefaults.colors(
-                            thumbColor = NeonPinkSoft,
-                            activeTrackColor = NeonPink,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.18f)
-                        ),
-                        modifier = Modifier.height(24.dp)
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
                         Text(
-                            text = TimeFormatter.formatMs(playback.positionMs),
-                            style = MonoTextStyle.copy(fontSize = 11.sp),
-                            color = Color(0xFFD4D4D8)
-                        )
-                        if (usesSideRail) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(if (playback.shuffleEnabled) NeonGlassBg else Color.Transparent)
-                                        .clickable(onClick = viewModel::toggleShuffle),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Shuffle,
-                                        contentDescription = "Shuffle",
-                                        tint = if (playback.shuffleEnabled) NeonPinkText else Color(0xFFA1A1AA),
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (playback.repeatMode != RepeatModeSetting.OFF) NeonGlassBg
-                                            else Color.Transparent
-                                        )
-                                        .clickable(onClick = viewModel::cycleRepeat),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        if (playback.repeatMode == RepeatModeSetting.ONE) Icons.Rounded.RepeatOne
-                                        else Icons.Rounded.Repeat,
-                                        contentDescription = "Repeat",
-                                        tint = if (playback.repeatMode != RepeatModeSetting.OFF) NeonPinkText else Color(0xFFA1A1AA),
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                }
-                            }
-                        }
-                        Text(
-                            text = TimeFormatter.formatMs(playback.durationMs),
-                            style = MonoTextStyle.copy(fontSize = 11.sp),
-                            color = Color(0xFFD4D4D8)
+                            text = "›",
+                            fontSize = 26.sp,
+                            color = Color.White.copy(alpha = 0.75f)
                         )
                     }
                 }
 
-                // 5 Circular Glass Playback Controls (Shuffle · Previous · Glowing Play/Pause · Next · Repeat)
-                if (!usesSideRail) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ScaleGlassCircleButton(
-                            size = 44.dp,
-                            background = if (playback.shuffleEnabled) NeonGlassBg else GlassSurface,
-                            border = if (playback.shuffleEnabled) NeonGlassBorder else GlassBorder,
-                            onClick = viewModel::toggleShuffle
-                        ) {
-                            Icon(
-                                Icons.Rounded.Shuffle,
-                                contentDescription = "Shuffle",
-                                tint = if (playback.shuffleEnabled) NeonPinkText else Color(0xFFD4D4D8),
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
+                NowPlayingProgressControls(
+                    positionMs = viewModel.playbackPositionMs,
+                    durationMs = viewModel.playbackDurationMs,
+                    onSeekMs = viewModel::seekTo
+                )
 
-                        ScaleGlassCircleButton(
-                            size = 48.dp,
-                            background = GlassSurface,
-                            border = GlassBorder,
-                            onClick = viewModel::previous
-                        ) {
-                            Icon(
-                                Icons.Rounded.SkipPrevious,
-                                contentDescription = "Previous",
-                                tint = NeonPinkText,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
+                NowPlayingControls(
+                    isPlaying = playback.isPlaying,
+                    shuffleEnabled = playback.shuffleEnabled,
+                    repeatMode = playback.repeatMode,
+                    onToggleShuffle = viewModel::toggleShuffle,
+                    onPrevious = viewModel::previous,
+                    onTogglePlay = viewModel::togglePlayPause,
+                    onNext = viewModel::next,
+                    onCycleRepeat = viewModel::cycleRepeat
+                )
 
-                        Box(
-                            modifier = Modifier
-                                .shadow(
-                                    elevation = if (playback.isPlaying) 20.dp else 10.dp,
-                                    shape = CircleShape,
-                                    ambientColor = NeonPink,
-                                    spotColor = NeonPink
-                                )
-                        ) {
-                            ScaleGlassCircleButton(
-                                size = 64.dp,
-                                background = NeonPink,
-                                border = NeonPinkSoft,
-                                onClick = viewModel::togglePlayPause
-                            ) {
-                                Icon(
-                                    if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (playback.isPlaying) "Pause" else "Play",
-                                    tint = NeonPinkInk,
-                                    modifier = Modifier.size(34.dp)
-                                )
-                            }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable {
+                            viewModel.refreshAudioDevices()
+                            showOutputDialog = true
                         }
-
-                        ScaleGlassCircleButton(
-                            size = 48.dp,
-                            background = GlassSurface,
-                            border = GlassBorder,
-                            onClick = viewModel::next
-                        ) {
-                            Icon(
-                                Icons.Rounded.SkipNext,
-                                contentDescription = "Next",
-                                tint = NeonPinkText,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
-
-                        ScaleGlassCircleButton(
-                            size = 44.dp,
-                            background = if (playback.repeatMode != RepeatModeSetting.OFF) NeonGlassBg else GlassSurface,
-                            border = if (playback.repeatMode != RepeatModeSetting.OFF) NeonGlassBorder else GlassBorder,
-                            onClick = viewModel::cycleRepeat
-                        ) {
-                            Icon(
-                                if (playback.repeatMode == RepeatModeSetting.ONE) Icons.Rounded.RepeatOne
-                                else Icons.Rounded.Repeat,
-                                contentDescription = "Repeat",
-                                tint = if (playback.repeatMode != RepeatModeSetting.OFF) NeonPinkText else Color(0xFFD4D4D8),
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Compact Centered Audio Output Button (NO bottom volume slider!)
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .heightIn(min = 38.dp)
-                            .clip(CircleShape)
-                            .background(GlassSurface)
-                            .border(
-                                1.dp,
-                                if (audioOutput.devices.any { it.isExternal }) NeonGlassBorder else GlassBorder,
-                                CircleShape
-                            )
-                            .clickable {
-                                viewModel.refreshAudioDevices()
-                                showOutputDialog = true
-                            }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (audioOutput.devices.any { it.isExternal }) Icons.Rounded.Headphones else Icons.Rounded.Speaker,
-                            contentDescription = null,
-                            tint = NeonPinkText,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = outputButtonLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Icon(
+                        imageVector = if (audioOutput.devices.any { it.isExternal }) {
+                            Icons.Rounded.Headphones
+                        } else {
+                            Icons.Rounded.Speaker
+                        },
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = outputButtonLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.82f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
-                // Floating Glass Bottom Navigation Bar (Home · Playlists · Library · Search)
                 FloatingPlayerBottomNav(
                     activeTab = activeTab,
                     onHome = { onNavigateTab(BottomTab.HOME) },
@@ -1043,7 +866,7 @@ fun NowPlayingScreen(
                     LyricsStageContent(
                         lyrics = lyrics,
                         loading = lyricsLoading,
-                        activeIndex = activeLyricIndex,
+                        positionMs = viewModel.playbackPositionMs,
                         animateScroll = settings.animationsEnabled,
                         onSeekMs = viewModel::seekTo,
                         onRetry = viewModel::retryLyrics
@@ -1417,7 +1240,11 @@ fun NowPlayingScreen(
                 }
                 HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
                 LazyColumn(modifier = Modifier.heightIn(max = 380.dp)) {
-                    itemsIndexed(playback.queue) { idx, qSong ->
+                    itemsIndexed(
+                        items = playback.queue,
+                        key = { index, queuedSong -> "${queuedSong.id}:$index" },
+                        contentType = { _, _ -> "queued-song" }
+                    ) { idx, qSong ->
                         val active = idx == playback.currentIndex
                         Row(
                             modifier = Modifier
