@@ -29,6 +29,9 @@
     <img src="https://img.shields.io/badge/Language-Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin">
     <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?style=flat-square" alt="Jetpack Compose">
     <img src="https://img.shields.io/badge/Build-Gradle-02303A?style=flat-square&logo=gradle" alt="Gradle">
+    <a href="LICENSE">
+      <img src="https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square" alt="MIT License">
+    </a>
   </p>
 </div>
 
@@ -167,7 +170,7 @@ Suggestions, bug reports, and contributions are welcome. Please open an issue to
 
 ## License
 
-Check the repository for its current license before redistributing or modifying this project. A license badge can be added here once a license file has been committed.
+Licensed under the [MIT License](LICENSE). Copyright (c) 2026 John616-oss.
 
 ---
 
