@@ -15,8 +15,15 @@ import androidx.room.RoomDatabase
         AppSettingsEntity::class
     ],
     version = 1,
-    exportSchema = false
+    exportSchema = true
 )
+/**
+ * When bumping [version]:
+ * 1. Update entities/columns and increment `version`.
+ * 2. Run `./gradlew kspDebugKotlin` to generate the new schema JSON in `app/schemas/`.
+ * 3. Add a `Migration(from, to)` object and register it in `DatabaseModule.provideDatabase`.
+ * 4. Commit the updated schema JSON and migration together; never rely on destructive fallback.
+ */
 abstract class ReSicDatabase : RoomDatabase() {
     abstract fun songDao(): SongDao
     abstract fun playlistDao(): PlaylistDao

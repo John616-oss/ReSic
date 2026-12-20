@@ -39,7 +39,8 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): ReSicDatabase =
         Room.databaseBuilder(context, ReSicDatabase::class.java, "resic_music.db")
-            .fallbackToDestructiveMigration()
+            // Register explicit Migration(oldVersion, newVersion) instances here when bumping DB version.
+            // Destructive fallback is intentionally omitted so user playlists/history are never dropped.
             .build()
 
     @Provides fun provideSongDao(db: ReSicDatabase): SongDao = db.songDao()
